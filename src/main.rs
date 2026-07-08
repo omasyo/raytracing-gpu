@@ -41,10 +41,10 @@ impl ApplicationHandler for App {
         let context = pollster::block_on(GpuContext::new(window));
 
         let camera = Camera {
-            look_from: vec3(0.0, 0.0, 3.0),
-            look_at: vec3(0.0, 0.0, 0.0),
+            look_from: vec3(0.0, 0.0, 0.0),
+            look_at: vec3(0.0, 0.0, -1.0),
             up: vec3(0.0, 1.0, 0.0),
-            v_fov: 50.0,
+            v_fov: 90.0,
             focus_dist: 1.0,
             background: vec3(0.5, 0.7, 1.0),
         };

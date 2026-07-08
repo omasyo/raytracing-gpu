@@ -1,3 +1,8 @@
+const PI = 3.1415926535897932;
+const MAX_DEPTH = 50u;
+const SAMPLES_PER_PIXEL = 16u;
+const T_MIN = 0.001;
+
 struct Camera {
     pixel00_loc: vec3<f32>,
     pixel_delta_u: vec3<f32>,
@@ -12,6 +17,75 @@ var output: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(1)
 var<uniform> camera: Camera;
 
+// ---------------------------------------------------------------------------
+// Random numbers
+// ---------------------------------------------------------------------------
+// On the GPU there is no shared RNG state — thousands of invocations run at once.
+// Instead, randomness is a *hash of coordinates*: we derive a per-invocation seed
+// from (pixel, sample), then advance a small PCG state for each value we need.
+// Reproducible and embarrassingly parallel.
+
+// Scramble a structured seed (wang hash) so nearby pixels/samples decorrelate.
+fn init_rng(pixel_index: u32, salt: u32) -> u32 {
+    var seed = pixel_index + salt * 0x9e3779b9u;
+    seed = (seed ^ 61u) ^ (seed >> 16u);
+    seed *= 9u;
+    seed = seed ^ (seed >> 4u);
+    seed *= 0x27d4eb2du;
+    seed = seed ^ (seed >> 15u);
+    return seed;
+}
+
+// PCG: advance state, return a well-mixed u32.
+fn pcg(state: ptr<function, u32>) -> u32 {
+    let s = *state;
+    *state = s * 747796405u + 2891336453u;
+    let word = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+// Uniform float in [0, 1).
+fn rand_f32(state: ptr<function, u32>) -> f32 {
+    return f32(pcg(state)) / 4294967296.0; // 2^32
+}
+
+fn random_unit_vector(state: ptr<function, u32>) -> vec3<f32> {
+    let z = rand_f32(state) * 2.0 - 1.0;
+    let a = rand_f32(state) * 2.0 * PI;
+    let r = sqrt(max(0.0, 1.0 - z * z));
+    return vec3(r * cos(a), r * sin(a), z);
+}
+
+fn near_zero(v: vec3<f32>) -> bool {
+    let s = 1e-8;
+    return abs(v.x) < s && abs(v.y) < s && abs(v.z) < s;
+}
+
+const MAT_LAMBERTIAN = 0u;
+const MAT_METAL = 1u;
+const MAT_DIELECTRIC = 2u;
+
+struct Material {
+    kind: u32,
+    albedo: vec3<f32>,
+    fuzz: f32,
+    ior: f32,
+}
+
+struct Sphere {
+    center: vec3<f32>,
+    radius: f32,
+    material: Material,
+}
+
+const NUM_SPHERES = 4u;
+var<private> spheres: array<Sphere, 4u> = array(
+    Sphere(vec3<f32>(0.0, -100.5, -1.0), 100.0, Material(MAT_LAMBERTIAN, vec3<f32>(0.8, 0.8, 0.0), 0.0, 0.0)),
+    Sphere(vec3<f32>(0.0, 0.0, -1.0), 0.5, Material(MAT_LAMBERTIAN, vec3<f32>(0.1, 0.2, 0.5), 0.0, 0.0)),
+    Sphere(vec3<f32>(-1.0, 0.0, -1.0), 0.5, Material(MAT_DIELECTRIC, vec3<f32>(1.0), 0.0, 1.5)),
+    Sphere(vec3<f32>(1.0, 0.0, -1.0), 0.5, Material(MAT_METAL, vec3<f32>(0.8, 0.6, 0.2), 0.0, 0.0)),
+);
+
 struct Ray {
     origin: vec3<f32>,
     dir: vec3<f32>,
@@ -21,14 +95,16 @@ fn ray_at(r: Ray, t: f32) -> vec3<f32> {
     return r.origin + (t * r.dir);
 }
 
-fn get_ray(px: u32, py: u32) -> Ray {
-    let pixel_center = camera.pixel00_loc
-    + (f32(px) * camera.pixel_delta_u)
-    + (f32(py) * camera.pixel_delta_v);
-    return Ray(camera.center, pixel_center - camera.center);
+struct Hit {
+    did_hit: bool,
+    t: f32,
+    point: vec3<f32>,
+    normal: vec3<f32>,
+    front_face: bool,
+    material: Material,
 }
 
-fn hit_sphere(center: vec3<f32>, radius: f32, r: Ray) -> f32 {
+fn hit_sphere(center: vec3<f32>, radius: f32, r: Ray, tmin: f32, tmax: f32) -> f32 {
     let oc = center - r.origin;
     let a = dot(r.dir, r.dir);
     let h = dot(r.dir, oc);
@@ -37,19 +113,123 @@ fn hit_sphere(center: vec3<f32>, radius: f32, r: Ray) -> f32 {
     if discriminant < 0.0 {
         return -1.0;
     }
-    return (h - sqrt(discriminant)) / a;
+    let sqrt_d = sqrt(discriminant);
+
+    var root = (h - sqrt_d) / a;
+    if root <= tmin || root >= tmax {
+        root = (h + sqrt_d) / a;
+        if root <= tmin || root >= tmax {
+            return -1.0;
+        }
+    }
+    return root;
 }
 
-fn ray_color(r: Ray) -> vec3<f32> {
-    let t = hit_sphere(vec3(0.0, 0.0, 0.0), 1.0, r);
-    if t > 0.0 {
-        let n = normalize(ray_at(r, t));
-        return 0.5 * (n + vec3(1.0));
-    }
+fn trace(ray: Ray) -> Hit {
+    var result: Hit;
+    result.did_hit = false;
+    var closest = 1e30;
 
-    let unit_dir = normalize(r.dir);
-    let a = 0.5 * (unit_dir.y + 1.0);
-    return mix(vec3(1.0, 1.0, 1.0), camera.background, a);
+    for (var i = 0u; i < NUM_SPHERES; i++) {
+        let s = spheres[i];
+        let t = hit_sphere(s.center, s.radius, ray, T_MIN, closest);
+        if t > 0.0 {
+            closest = t;
+            result.did_hit = true;
+            result.t = t;
+            result.point = ray_at(ray, t);
+            let outward = (result.point - s.center) / s.radius;
+            result.front_face = dot(ray.dir, outward) < 0.0;
+            result.normal = select(-outward, outward, result.front_face);
+            result.material = s.material;
+        }
+    }
+    return result;
+}
+
+struct Scatter {
+    did_scatter: bool,
+    attenuation: vec3<f32>,
+    scattered: Ray,
+};
+
+fn reflectance(cosine: f32, ri: f32) -> f32 {
+    var r0 = (1.0 - ri) / (1.0 + ri);
+    r0 = r0 * r0;
+    return r0 + (1.0 - r0) * pow(1.0 - cosine, 5.0);
+}
+
+fn scatter(hit: Hit, ray_in: Ray, state: ptr<function, u32>) -> Scatter {
+    var s: Scatter;
+    s.did_scatter = false;
+
+    switch hit.material.kind {
+        case MAT_LAMBERTIAN: {
+            var dir = hit.normal + random_unit_vector(state);
+            if near_zero(dir) {
+                dir = hit.normal;
+            }
+            s.scattered = Ray(hit.point, dir);
+            s.attenuation = hit.material.albedo;
+            s.did_scatter = true;
+        }
+        case MAT_METAL: {
+            let reflected = reflect(normalize(ray_in.dir), hit.normal) + hit.material.fuzz * random_unit_vector(state);
+            s.scattered = Ray(hit.point, reflected);
+            s.attenuation = hit.material.albedo;
+            s.did_scatter = dot(reflected, hit.normal) > 0.0;
+        }
+        case MAT_DIELECTRIC: {
+            let ri = select(hit.material.ior, 1.0 / hit.material.ior, hit.front_face);
+            let unit_dir = normalize(ray_in.dir);
+            let cos_theta = min(dot(-unit_dir, hit.normal), 1.0);
+            let sin_theta = sqrt(1.0 - cos_theta * cos_theta);
+
+            var dir: vec3<f32>;
+            if ri * sin_theta > 1.0 || reflectance(cos_theta, ri) > rand_f32(state) {
+                dir = reflect(unit_dir, hit.normal);
+            } else {
+                dir = refract(unit_dir, hit.normal, ri);
+            }
+            s.scattered = Ray(hit.point, dir);
+            s.attenuation = vec3(1.0);
+            s.did_scatter = true;
+        }
+        default: {}
+    }
+    return s;
+}
+
+fn ray_color(initial_ray: Ray, state: ptr<function, u32>) -> vec3<f32> {
+    var ray = initial_ray;
+    var throughput = vec3(1.0);
+    var radiance = vec3(0.0);
+
+    for (var bounce = 0u; bounce < MAX_DEPTH; bounce++) {
+        let hit = trace(ray);
+        if !hit.did_hit {
+            let unit_dir = normalize(ray.dir);
+            let a = 0.5 * (unit_dir.y + 1.0);
+            let sky = mix(vec3(1.0), camera.background, a);
+            radiance += throughput * sky;
+            break;
+        }
+        let s = scatter(hit, ray, state);
+        if !s.did_scatter {
+            break;
+        }
+        throughput *= s.attenuation;
+        ray = s.scattered;
+    }
+    return radiance;
+}
+
+fn get_ray(px: u32, py: u32, state: ptr<function, u32>) -> Ray {
+    let offset = vec2<f32>(rand_f32(state) - 0.5, rand_f32(state) - 0.5);
+    let pixel_sample = camera.pixel00_loc
+        + (f32(px) + offset.x) * camera.pixel_delta_u
+        + (f32(py) + offset.y) * camera.pixel_delta_v;
+    return Ray(camera.center, pixel_sample - camera.center);
 }
 
 @compute @workgroup_size(8, 8)
@@ -59,8 +239,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gid.x >= dimensions.x || gid.y >= dimensions.y {
         return;
     }
+    let pixel_index = gid.y * dimensions.x + gid.x;
 
-    let ray = get_ray(gid.x, gid.y);
-    let color = ray_color(ray);
+    var color = vec3(0.0);
+    for (var sample = 0u; sample < SAMPLES_PER_PIXEL; sample++) {
+        var state = init_rng(pixel_index, sample);
+        let ray = get_ray(gid.x, gid.y, &state);
+        color += ray_color(ray, &state);
+    }
+    color /= f32(SAMPLES_PER_PIXEL);
+
     textureStore(output, gid.xy, vec4(color, 1.0));
 }
