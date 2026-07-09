@@ -1,6 +1,6 @@
 const PI = 3.1415926535897932;
 const MAX_DEPTH = 50u;
-const SAMPLES_PER_FRAME = 4u;
+const SAMPLES_PER_FRAME = 1u;
 const T_MIN = 0.001;
 
 struct Camera {
@@ -65,8 +65,8 @@ const MAT_METAL = 1u;
 const MAT_DIELECTRIC = 2u;
 
 struct Material {
-    kind: u32,
     albedo: vec3<f32>,
+    kind: u32,
     fuzz: f32,
     ior: f32,
 }
@@ -74,16 +74,11 @@ struct Material {
 struct Sphere {
     center: vec3<f32>,
     radius: f32,
-    material: Material,
+    material_id: u32,
 }
 
-const NUM_SPHERES = 4u;
-var<private> spheres: array<Sphere, 4u> = array(
-    Sphere(vec3<f32>(0.0, -100.5, -1.0), 100.0, Material(MAT_LAMBERTIAN, vec3<f32>(0.8, 0.8, 0.0), 0.0, 0.0)),
-    Sphere(vec3<f32>(0.0, 0.0, -1.0), 0.5, Material(MAT_LAMBERTIAN, vec3<f32>(0.1, 0.2, 0.5), 0.0, 0.0)),
-    Sphere(vec3<f32>(-1.0, 0.0, -1.0), 0.5, Material(MAT_DIELECTRIC, vec3<f32>(1.0), 0.0, 2.4)),
-    Sphere(vec3<f32>(1.0, 0.0, -1.0), 0.5, Material(MAT_METAL, vec3<f32>(0.8, 0.6, 0.2), 0.0, 0.0)),
-);
+@group(1) @binding(0) var<storage, read> spheres: array<Sphere>;
+@group(1) @binding(1) var<storage, read> materials: array<Material>;
 
 struct Ray {
     origin: vec3<f32>,
@@ -129,7 +124,7 @@ fn trace(ray: Ray) -> Hit {
     result.did_hit = false;
     var closest = 1e30;
 
-    for (var i = 0u; i < NUM_SPHERES; i++) {
+    for (var i = 0u; i < arrayLength(&spheres); i++) {
         let s = spheres[i];
         let t = hit_sphere(s.center, s.radius, ray, T_MIN, closest);
         if t > 0.0 {
@@ -140,7 +135,7 @@ fn trace(ray: Ray) -> Hit {
             let outward = (result.point - s.center) / s.radius;
             result.front_face = dot(ray.dir, outward) < 0.0;
             result.normal = select(-outward, outward, result.front_face);
-            result.material = s.material;
+            result.material = materials[s.material_id];
         }
     }
     return result;
@@ -207,10 +202,7 @@ fn ray_color(initial_ray: Ray, state: ptr<function, u32>) -> vec3<f32> {
     for (var bounce = 0u; bounce < MAX_DEPTH; bounce++) {
         let hit = trace(ray);
         if !hit.did_hit {
-            let unit_dir = normalize(ray.dir);
-            let a = 0.5 * (unit_dir.y + 1.0);
-            let sky = mix(vec3(1.0), camera.background, a);
-            radiance += throughput * sky;
+            radiance += throughput * camera.background;
             break;
         }
         let s = scatter(hit, ray, state);

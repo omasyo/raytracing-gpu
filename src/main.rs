@@ -1,20 +1,18 @@
 mod camera;
 mod gpu;
+mod scene;
 
-use std::{fmt::format, sync::Arc};
+use std::sync::Arc;
 
-use glam::vec3;
 use winit::{
     application::ApplicationHandler,
+    dpi::LogicalSize,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
 };
 
-use crate::{
-    camera::Camera,
-    gpu::{GpuContext, renderer::Renderer},
-};
+use crate::gpu::{GpuContext, renderer::Renderer};
 
 struct State {
     context: GpuContext,
@@ -34,23 +32,20 @@ impl ApplicationHandler for App {
         }
 
         let window = event_loop
-            .create_window(Window::default_attributes().with_title("Raytracing wGPU"))
+            .create_window(
+                Window::default_attributes()
+                    .with_title("Raytracing wGPU")
+                    .with_inner_size(LogicalSize::new(800.0, 450.0)),
+            )
             .expect("failed to create window");
 
         let window = Arc::new(window);
 
         let context = pollster::block_on(GpuContext::new(window));
 
-        let camera = Camera {
-            look_from: vec3(0.0, 0.0, 0.0),
-            look_at: vec3(0.0, 0.0, -1.0),
-            up: vec3(0.0, 1.0, 0.0),
-            v_fov: 90.0,
-            focus_dist: 1.0,
-            background: vec3(0.5, 0.7, 1.0),
-        };
+        let scene = scene::bouncing_spheres();
 
-        let renderer = Renderer::new(&context.device, &context.config, camera);
+        let renderer = Renderer::new(&context.device, &context.config, scene);
 
         context.window.request_redraw();
         self.state = Some(State {

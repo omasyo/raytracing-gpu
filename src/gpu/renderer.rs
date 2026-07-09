@@ -1,4 +1,6 @@
-use crate::{camera::Camera, gpu::GpuContext};
+use wgpu::util::DeviceExt;
+
+use crate::{camera::Camera, gpu::GpuContext, scene::Scene};
 
 pub struct Renderer {
     output_view: wgpu::TextureView,
@@ -9,6 +11,10 @@ pub struct Renderer {
     compute_pipeline: wgpu::ComputePipeline,
     compute_bind_group: wgpu::BindGroup,
     compute_bgl: wgpu::BindGroupLayout,
+
+    scene_bind_group: wgpu::BindGroup,
+    _spheres_buffer: wgpu::Buffer,
+    _materials_buffer: wgpu::Buffer,
 
     blit_pipeline: wgpu::RenderPipeline,
     blit_bind_group: wgpu::BindGroup,
@@ -25,7 +31,7 @@ impl Renderer {
     pub fn new(
         device: &wgpu::Device,
         config: &wgpu::SurfaceConfiguration,
-        camera: Camera,
+        scene: Scene,
     ) -> Renderer {
         let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("raytrace.wgsl"),
@@ -36,7 +42,7 @@ impl Renderer {
             source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/blit.wgsl").into()),
         });
 
-        let camera_buffer = device.create_buffer(&wgpu::wgt::BufferDescriptor {
+        let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("camera uniform"),
             size: std::mem::size_of::<crate::camera::CameraUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -79,12 +85,64 @@ impl Renderer {
             ],
         });
 
+        let spheres_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("spheres"),
+            contents: bytemuck::cast_slice(&scene.spheres),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let materials_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("materials"),
+            contents: bytemuck::cast_slice(&scene.materials),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+
+        let scene_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scene bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene bind group"),
+            layout: &scene_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: spheres_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: materials_buffer.as_entire_binding(),
+                },
+            ],
+        });
+
         let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("compute pipeline"),
             layout: Some(
                 &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("compute pipeline layout"),
-                    bind_group_layouts: &[Some(&compute_bgl)],
+                    bind_group_layouts: &[Some(&compute_bgl), Some(&scene_bgl)],
                     immediate_size: 0,
                 }),
             ),
@@ -162,11 +220,14 @@ impl Renderer {
 
         Renderer {
             output_view,
-            camera,
+            camera: scene.camera,
             camera_buffer,
             compute_pipeline,
             compute_bind_group,
             compute_bgl,
+            scene_bind_group,
+            _spheres_buffer: spheres_buffer,
+            _materials_buffer: materials_buffer,
             blit_pipeline,
             blit_bind_group,
             blit_bgl,
@@ -304,6 +365,7 @@ impl Renderer {
             });
             compute_pass.set_pipeline(&self.compute_pipeline);
             compute_pass.set_bind_group(0, &self.compute_bind_group, &[]);
+            compute_pass.set_bind_group(1, &self.scene_bind_group, &[]);
 
             let wg_x = self.width.div_ceil(8);
             let wg_y = self.height.div_ceil(8);

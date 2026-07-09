@@ -13,16 +13,16 @@ pub struct Camera {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct CameraUniform {
-    pub pixel00_loc: [f32; 3],
+    pixel00_loc: [f32; 3],
     _pad0: f32,
-    pub pixel_delta_u: [f32; 3],
+    pixel_delta_u: [f32; 3],
     _pad1: f32,
-    pub pixel_delta_v: [f32; 3],
+    pixel_delta_v: [f32; 3],
     _pad2: f32,
-    pub center: [f32; 3],
+    center: [f32; 3],
     _pad3: f32,
-    pub background: [f32; 3],
-    pub frame_index: u32,
+    background: [f32; 3],
+    frame_index: u32,
 }
 
 impl Camera {
