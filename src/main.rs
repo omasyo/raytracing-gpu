@@ -1,7 +1,7 @@
 mod camera;
 mod gpu;
 
-use std::sync::Arc;
+use std::{fmt::format, sync::Arc};
 
 use glam::vec3;
 use winit::{
@@ -19,6 +19,7 @@ use crate::{
 struct State {
     context: GpuContext,
     renderer: Renderer,
+    occluded: bool,
 }
 
 #[derive(Default)]
@@ -52,7 +53,11 @@ impl ApplicationHandler for App {
         let renderer = Renderer::new(&context.device, &context.config, camera);
 
         context.window.request_redraw();
-        self.state = Some(State { context, renderer })
+        self.state = Some(State {
+            context,
+            renderer,
+            occluded: false,
+        })
     }
 
     fn window_event(
@@ -74,8 +79,27 @@ impl ApplicationHandler for App {
                     .resize(&state.context.device, &state.context.config);
                 state.context.window.request_redraw();
             }
+            WindowEvent::Occluded(occluded) => {
+                state.occluded = occluded;
+                if !occluded {
+                    state.context.window.request_redraw();
+                }
+            }
             WindowEvent::RedrawRequested => {
+                if state.occluded {
+                    return;
+                }
                 state.renderer.render(&state.context);
+
+                let spp = state.renderer.frame_index();
+                if spp.is_power_of_two() || spp % 64 == 0 {
+                    state
+                        .context
+                        .window
+                        .set_title(&format!("Raytracing wGPU - {spp} spp"));
+                }
+
+                state.context.window.request_redraw();
             }
             _ => {}
         }

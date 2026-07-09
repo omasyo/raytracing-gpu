@@ -22,11 +22,11 @@ pub struct CameraUniform {
     pub center: [f32; 3],
     _pad3: f32,
     pub background: [f32; 3],
-    _pad4: f32,
+    pub frame_index: u32,
 }
 
 impl Camera {
-    pub fn uniform(&self, width: u32, height: u32) -> CameraUniform {
+    pub fn uniform(&self, width: u32, height: u32, frame_index: u32) -> CameraUniform {
         let image_width = width.max(1) as f32;
         let image_height = height.max(1) as f32;
 
@@ -61,7 +61,7 @@ impl Camera {
             center: center.to_array(),
             _pad3: 0.0,
             background: self.background.to_array(),
-            _pad4: 0.0,
+            frame_index,
         }
     }
 }

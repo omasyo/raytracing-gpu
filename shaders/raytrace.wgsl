@@ -1,6 +1,6 @@
 const PI = 3.1415926535897932;
 const MAX_DEPTH = 50u;
-const SAMPLES_PER_PIXEL = 16u;
+const SAMPLES_PER_FRAME = 4u;
 const T_MIN = 0.001;
 
 struct Camera {
@@ -9,13 +9,12 @@ struct Camera {
     pixel_delta_v: vec3<f32>,
     center: vec3<f32>,
     background: vec3<f32>,
+    frame_index: u32,
 }
 
-@group(0) @binding(0)
-var output: texture_storage_2d<rgba8unorm, write>;
-
-@group(0) @binding(1)
-var<uniform> camera: Camera;
+@group(0) @binding(0) var output: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(1) var<uniform> camera: Camera;
+@group(0) @binding(2) var<storage, read_write> accum: array<vec3<f32>>; //Note: I think this still occupies/aligns to 16
 
 // ---------------------------------------------------------------------------
 // Random numbers
@@ -82,7 +81,7 @@ const NUM_SPHERES = 4u;
 var<private> spheres: array<Sphere, 4u> = array(
     Sphere(vec3<f32>(0.0, -100.5, -1.0), 100.0, Material(MAT_LAMBERTIAN, vec3<f32>(0.8, 0.8, 0.0), 0.0, 0.0)),
     Sphere(vec3<f32>(0.0, 0.0, -1.0), 0.5, Material(MAT_LAMBERTIAN, vec3<f32>(0.1, 0.2, 0.5), 0.0, 0.0)),
-    Sphere(vec3<f32>(-1.0, 0.0, -1.0), 0.5, Material(MAT_DIELECTRIC, vec3<f32>(1.0), 0.0, 1.5)),
+    Sphere(vec3<f32>(-1.0, 0.0, -1.0), 0.5, Material(MAT_DIELECTRIC, vec3<f32>(1.0), 0.0, 2.4)),
     Sphere(vec3<f32>(1.0, 0.0, -1.0), 0.5, Material(MAT_METAL, vec3<f32>(0.8, 0.6, 0.2), 0.0, 0.0)),
 );
 
@@ -242,12 +241,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let pixel_index = gid.y * dimensions.x + gid.x;
 
     var color = vec3(0.0);
-    for (var sample = 0u; sample < SAMPLES_PER_PIXEL; sample++) {
-        var state = init_rng(pixel_index, sample);
+    for (var sample = 0u; sample < SAMPLES_PER_FRAME; sample++) {
+        let salt = camera.frame_index * SAMPLES_PER_FRAME + sample;
+        var state = init_rng(pixel_index, salt);
         let ray = get_ray(gid.x, gid.y, &state);
         color += ray_color(ray, &state);
     }
-    color /= f32(SAMPLES_PER_PIXEL);
+    color /= f32(SAMPLES_PER_FRAME);
 
-    textureStore(output, gid.xy, vec4(color, 1.0));
+    let prev = select(accum[pixel_index], vec3(0.0), camera.frame_index == 0u);
+    let summed = prev + color;
+    accum[pixel_index] = vec3(summed);
+    let averaged = summed / f32(camera.frame_index + 1);
+
+    textureStore(output, gid.xy, vec4(averaged, 1.0));
 }

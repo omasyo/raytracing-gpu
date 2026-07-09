@@ -17,6 +17,8 @@ pub struct Renderer {
 
     width: u32,
     height: u32,
+
+    frame_index: u32,
 }
 
 impl Renderer {
@@ -59,6 +61,16 @@ impl Renderer {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
@@ -161,6 +173,7 @@ impl Renderer {
             sampler,
             width: config.width,
             height: config.height,
+            frame_index: 0,
         }
     }
 
@@ -182,6 +195,15 @@ impl Renderer {
         self.blit_bind_group = blit_bind_group;
         self.width = config.width;
         self.height = config.height;
+        self.reset_accumulation();
+    }
+
+    pub fn reset_accumulation(&mut self) {
+        self.frame_index = 0;
+    }
+
+    pub fn frame_index(&self) -> u32 {
+        self.frame_index
     }
 
     fn create_targets(
@@ -209,6 +231,14 @@ impl Renderer {
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
+        let accum_buffer = device.create_buffer(&wgpu::wgt::BufferDescriptor {
+            label: Some("accum buffer"),
+            size: ((width * height * 16) as u64)
+                .min(device.limits().max_storage_buffer_binding_size),
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+
         let compute_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("compute bind group"),
             layout: compute_bgl,
@@ -220,6 +250,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: camera_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: accum_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -242,7 +276,7 @@ impl Renderer {
         (view, compute_bind_group, blit_bind_group)
     }
 
-    pub fn render(&self, ctx: &GpuContext) {
+    pub fn render(&mut self, ctx: &GpuContext) {
         let Some(frame) = ctx.acquire_frame() else {
             return;
         };
@@ -251,7 +285,9 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let camera_uniform = self.camera.uniform(self.width, self.height);
+        let camera_uniform = self
+            .camera
+            .uniform(self.width, self.height, self.frame_index);
         ctx.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera_uniform));
 
@@ -298,5 +334,7 @@ impl Renderer {
 
         ctx.queue.submit(std::iter::once(encoder.finish()));
         ctx.queue.present(frame);
+
+        self.frame_index += 1;
     }
 }
