@@ -15,6 +15,7 @@ pub struct Renderer {
     scene_bind_group: wgpu::BindGroup,
     _spheres_buffer: wgpu::Buffer,
     _materials_buffer: wgpu::Buffer,
+    _quads_buffer: wgpu::Buffer,
 
     blit_pipeline: wgpu::RenderPipeline,
     blit_bind_group: wgpu::BindGroup,
@@ -85,41 +86,23 @@ impl Renderer {
             ],
         });
 
-        let spheres_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("spheres"),
-            contents: bytemuck::cast_slice(&scene.spheres),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let materials_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("materials"),
-            contents: bytemuck::cast_slice(&scene.materials),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let spheres_buffer = upload_storage(device, "spheres", &scene.spheres);
+        let materials_buffer = upload_storage(device, "materials", &scene.materials);
+        let quads_buffer = upload_storage(device, "quads", &scene.quads);
 
+        let storage_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding: binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         let scene_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene bgl"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
+            entries: &[storage_entry(0), storage_entry(1), storage_entry(2)],
         });
 
         let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -133,6 +116,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: materials_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: quads_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -228,6 +215,7 @@ impl Renderer {
             scene_bind_group,
             _spheres_buffer: spheres_buffer,
             _materials_buffer: materials_buffer,
+            _quads_buffer: quads_buffer,
             blit_pipeline,
             blit_bind_group,
             blit_bgl,
@@ -399,4 +387,20 @@ impl Renderer {
 
         self.frame_index += 1;
     }
+}
+
+fn upload_storage<T: bytemuck::Pod + bytemuck::Zeroable>(
+    device: &wgpu::Device,
+    label: &str,
+    data: &[T],
+) -> wgpu::Buffer {
+    let mut owned = data.to_vec();
+    if owned.is_empty() {
+        owned.push(T::zeroed());
+    }
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: bytemuck::cast_slice(&owned),
+        usage: wgpu::BufferUsages::STORAGE,
+    })
 }

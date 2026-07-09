@@ -2,19 +2,24 @@ use glam::{Vec3, vec3};
 
 use crate::{
     camera::Camera,
-    scene::gpu_types::{GpuMaterial, GpuSphere, MAT_DIELECTRIC, MAT_LAMBERTIAN, MAT_METAL},
+    scene::gpu_types::{
+        GpuMaterial, GpuQuad, GpuSphere, MAT_DIELECTRIC, MAT_DIFFUSE_LIGHT, MAT_ISOTROPIC,
+        MAT_LAMBERTIAN, MAT_METAL,
+    },
 };
 
 mod gpu_types;
 
 pub struct Scene {
     pub spheres: Vec<GpuSphere>,
+    pub quads: Vec<GpuQuad>,
     pub materials: Vec<GpuMaterial>,
     pub camera: Camera,
 }
 
 struct SceneBuilder {
     spheres: Vec<GpuSphere>,
+    quads: Vec<GpuQuad>,
     materials: Vec<GpuMaterial>,
 }
 
@@ -22,6 +27,7 @@ impl SceneBuilder {
     fn new() -> Self {
         Self {
             spheres: Vec::new(),
+            quads: Vec::new(),
             materials: Vec::new(),
         }
     }
@@ -62,6 +68,26 @@ impl SceneBuilder {
         })
     }
 
+    fn diffuse_light(&mut self, emit: Vec3) -> u32 {
+        self.push_material(GpuMaterial {
+            albedo: emit.to_array(),
+            kind: MAT_DIFFUSE_LIGHT,
+            fuzz: 0.0,
+            ior: 0.0,
+            _pad: [0; 2],
+        })
+    }
+
+    fn isotropic(&mut self, albedo: Vec3) -> u32 {
+        self.push_material(GpuMaterial {
+            albedo: albedo.to_array(),
+            kind: MAT_ISOTROPIC,
+            fuzz: 0.0,
+            ior: 0.0,
+            _pad: [0; 2],
+        })
+    }
+
     fn sphere(&mut self, center: Vec3, radius: f32, material_id: u32) {
         self.spheres.push(GpuSphere {
             center: center.to_array(),
@@ -69,6 +95,41 @@ impl SceneBuilder {
             material_id,
             _pad: [0; 3],
         });
+    }
+
+    fn quad(&mut self, q: Vec3, u: Vec3, v: Vec3, material_id: u32) {
+        let n = u.cross(v);
+        let normal = n.normalize();
+        let w = n / n.dot(n);
+
+        self.quads.push(GpuQuad {
+            q: q.to_array(),
+            _pad0: 0,
+            u: u.to_array(),
+            _pad1: 0,
+            v: v.to_array(),
+            _pad2: 0,
+            w: w.to_array(),
+            material_id,
+            normal: normal.to_array(),
+            d: normal.dot(q),
+        });
+    }
+
+    fn cuboid(&mut self, a: Vec3, b: Vec3, material_id: u32) {
+        let min = Vec3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z));
+        let max = Vec3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z));
+
+        let dx = vec3(max.x - min.x, 0.0, 0.0);
+        let dy = vec3(0.0, max.y - min.y, 0.0);
+        let dz = vec3(0.0, 0.0, max.z - min.z);
+
+        self.quad(vec3(min.x, min.y, max.z), dx, dy, material_id);
+        self.quad(vec3(max.x, min.y, max.z), -dz, dy, material_id);
+        self.quad(vec3(max.x, min.y, min.z), -dx, dy, material_id);
+        self.quad(vec3(min.x, min.y, min.z), dz, dy, material_id);
+        self.quad(vec3(min.x, max.y, max.z), dx, -dz, material_id);
+        self.quad(vec3(min.x, min.y, min.z), dx, dz, material_id);
     }
 }
 
@@ -123,6 +184,79 @@ pub fn bouncing_spheres() -> Scene {
 
     Scene {
         spheres: builder.spheres,
+        quads: builder.quads,
+        materials: builder.materials,
+        camera: camera,
+    }
+}
+
+pub fn cornell_box() -> Scene {
+    let mut builder = SceneBuilder::new();
+
+    let red = builder.lambertian(Vec3::new(0.65, 0.05, 0.05));
+    let white = builder.lambertian(Vec3::new(0.73, 0.73, 0.73));
+    let green = builder.lambertian(Vec3::new(0.12, 0.45, 0.15));
+    let light = builder.diffuse_light(Vec3::splat(15.0));
+
+    builder.quad(
+        vec3(555.0, 0.0, 0.0),
+        vec3(0.0, 555.0, 0.0),
+        vec3(0.0, 0.0, 555.0),
+        green,
+    );
+    builder.quad(
+        vec3(0.0, 0.0, 0.0),
+        vec3(0.0, 555.0, 0.0),
+        vec3(0.0, 0.0, 555.0),
+        red,
+    );
+    builder.quad(
+        vec3(343.0, 554.0, 332.0),
+        vec3(-130.0, 0.0, 0.0),
+        vec3(0.0, 0.0, -105.0),
+        light,
+    );
+    builder.quad(
+        vec3(0.0, 0.0, 0.0),
+        vec3(555.0, 0.0, 0.0),
+        vec3(0.0, 0.0, 555.0),
+        white.clone(),
+    );
+    builder.quad(
+        vec3(555.0, 555.0, 555.0),
+        vec3(-555.0, 0.0, 0.0),
+        vec3(0.0, 0.0, -555.0),
+        white.clone(),
+    );
+    builder.quad(
+        vec3(0.0, 0.0, 555.0),
+        vec3(555.0, 0.0, 0.0),
+        vec3(0.0, 555.0, 0.0),
+        white.clone(),
+    );
+
+    builder.quad(
+        vec3(343.0, 554.0, 332.0),
+        vec3(-130.0, 0.0, 0.0),
+        vec3(0.0, 0.0, -105.0),
+        light,
+    );
+
+    builder.cuboid(vec3(265.0, 0.0, 295.0), vec3(430.0, 330.0, 460.0), white);
+    builder.cuboid(vec3(130.0, 0.0, 65.0), vec3(295.0, 165.0, 230.0), white);
+
+    let camera = Camera {
+        look_from: vec3(278.0, 278.0, -800.0),
+        look_at: vec3(278.0, 278.0, 0.0),
+        up: vec3(0.0, 1.0, 0.0),
+        v_fov: 40.0,
+        focus_dist: 10.0,
+        background: Vec3::ZERO,
+    };
+
+    Scene {
+        spheres: builder.spheres,
+        quads: builder.quads,
         materials: builder.materials,
         camera: camera,
     }

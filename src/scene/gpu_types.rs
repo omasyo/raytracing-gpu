@@ -3,6 +3,18 @@ use bytemuck::{Pod, Zeroable};
 pub const MAT_LAMBERTIAN: u32 = 0;
 pub const MAT_METAL: u32 = 1;
 pub const MAT_DIELECTRIC: u32 = 2;
+pub const MAT_DIFFUSE_LIGHT: u32 = 3;
+pub const MAT_ISOTROPIC: u32 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct GpuMaterial {
+    pub albedo: [f32; 3],
+    pub kind: u32,
+    pub fuzz: f32,
+    pub ior: f32,
+    pub _pad: [u32; 2],
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -15,12 +27,17 @@ pub struct GpuSphere {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub struct GpuMaterial {
-    pub albedo: [f32; 3],
-    pub kind: u32,
-    pub fuzz: f32,
-    pub ior: f32,
-    pub _pad: [u32; 2],
+pub struct GpuQuad {
+    pub q: [f32; 3],
+    pub _pad0: u32,
+    pub u: [f32; 3],
+    pub _pad1: u32,
+    pub v: [f32; 3],
+    pub _pad2: u32,
+    pub w: [f32; 3],
+    pub material_id: u32,
+    pub normal: [f32; 3],
+    pub d: f32,
 }
 
 // Compile-time proof the strides are what WGSL expects (32 bytes each). If a field
@@ -28,3 +45,4 @@ pub struct GpuMaterial {
 // garbage.
 const _: () = assert!(std::mem::size_of::<GpuSphere>() == 32);
 const _: () = assert!(std::mem::size_of::<GpuMaterial>() == 32);
+const _: () = assert!(std::mem::size_of::<GpuQuad>() == 80);

@@ -2,6 +2,7 @@ const PI = 3.1415926535897932;
 const MAX_DEPTH = 50u;
 const SAMPLES_PER_FRAME = 1u;
 const T_MIN = 0.001;
+const EPSILON = 1e-8;
 
 struct Camera {
     pixel00_loc: vec3<f32>,
@@ -56,13 +57,14 @@ fn random_unit_vector(state: ptr<function, u32>) -> vec3<f32> {
 }
 
 fn near_zero(v: vec3<f32>) -> bool {
-    let s = 1e-8;
-    return abs(v.x) < s && abs(v.y) < s && abs(v.z) < s;
+    return abs(v.x) < EPSILON && abs(v.y) < EPSILON && abs(v.z) < EPSILON;
 }
 
 const MAT_LAMBERTIAN = 0u;
 const MAT_METAL = 1u;
 const MAT_DIELECTRIC = 2u;
+ const MAT_DIFFUSE_LIGHT = 3u;
+ const MAT_ISOTROPIC = 4u;
 
 struct Material {
     albedo: vec3<f32>,
@@ -77,8 +79,19 @@ struct Sphere {
     material_id: u32,
 }
 
+struct Quad {
+    q: vec3<f32>,
+    u: vec3<f32>,
+    v: vec3<f32>,
+    w: vec3<f32>,
+    material_id: u32,
+    normal: vec3<f32>,
+    d: f32,
+}
+
 @group(1) @binding(0) var<storage, read> spheres: array<Sphere>;
 @group(1) @binding(1) var<storage, read> materials: array<Material>;
+@group(1) @binding(2) var<storage, read> quads: array<Quad>;
 
 struct Ray {
     origin: vec3<f32>,
@@ -119,6 +132,28 @@ fn hit_sphere(center: vec3<f32>, radius: f32, r: Ray, tmin: f32, tmax: f32) -> f
     return root;
 }
 
+fn hit_quad(quad: Quad, r: Ray, tmin: f32, tmax: f32) -> f32 {
+    let denom = dot(quad.normal, r.dir);
+
+    if abs(denom) < EPSILON {
+        return -1.0;
+    }
+
+    let t = (quad.d - dot(quad.normal, r.origin)) / denom;
+
+    if t <= tmin || t >= tmax {
+        return -1.0;
+    }
+    let planar = ray_at(r, t) - quad.q;
+    let alpha = dot(quad.w, cross(planar, quad.v));
+    let beta = dot(quad.w, cross(quad.u, planar));
+    if alpha < 0.0 || alpha > 1.0 || beta < 0.0 || beta > 1.0 {
+        return -1.0;
+    }
+
+    return t;
+}
+
 fn trace(ray: Ray) -> Hit {
     var result: Hit;
     result.did_hit = false;
@@ -136,6 +171,19 @@ fn trace(ray: Ray) -> Hit {
             result.front_face = dot(ray.dir, outward) < 0.0;
             result.normal = select(-outward, outward, result.front_face);
             result.material = materials[s.material_id];
+        }
+    }
+    for (var i = 0u; i < arrayLength(&quads); i++) {
+        let quad = quads[i];
+        let t = hit_quad(quad, ray, T_MIN, closest);
+        if t > 0.0 {
+            closest = t;
+            result.did_hit = true;
+            result.t = t;
+            result.point = ray_at(ray, t);
+            result.front_face = dot(ray.dir, quad.normal) < 0.0;
+            result.normal = select(-quad.normal, quad.normal, result.front_face);
+            result.material = materials[quad.material_id];
         }
     }
     return result;
@@ -189,9 +237,21 @@ fn scatter(hit: Hit, ray_in: Ray, state: ptr<function, u32>) -> Scatter {
             s.attenuation = vec3(1.0);
             s.did_scatter = true;
         }
+        case MAT_ISOTROPIC: {
+            s.scattered = Ray(hit.point, random_unit_vector(state));
+            s.attenuation = hit.material.albedo;
+            s.did_scatter = true;
+        }
         default: {}
     }
     return s;
+}
+
+fn emitted(material: Material) -> vec3<f32> {
+    if material.kind == MAT_DIFFUSE_LIGHT {
+        return material.albedo;
+    }
+    return vec3(0.0);
 }
 
 fn ray_color(initial_ray: Ray, state: ptr<function, u32>) -> vec3<f32> {
@@ -205,6 +265,7 @@ fn ray_color(initial_ray: Ray, state: ptr<function, u32>) -> vec3<f32> {
             radiance += throughput * camera.background;
             break;
         }
+        radiance += throughput * emitted(hit.material);
         let s = scatter(hit, ray, state);
         if !s.did_scatter {
             break;
