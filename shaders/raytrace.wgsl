@@ -72,6 +72,7 @@ struct Material {
     kind: u32,
     fuzz: f32,
     ior: f32,
+    tex_id: i32,
 }
 
 struct Sphere {
@@ -111,6 +112,8 @@ struct PrimRef {
 @group(1) @binding(2) var<storage, read> quads: array<Quad>;
 @group(1) @binding(3) var<storage, read> nodes: array<BvhNode>;
 @group(1) @binding(4) var<storage, read> prim_refs: array<PrimRef>;
+@group(1) @binding(5) var tex: texture_2d<f32>;
+@group(1) @binding(6) var tex_sampler: sampler;
 
 struct Ray {
     origin: vec3<f32>,
@@ -127,7 +130,22 @@ struct Hit {
     point: vec3<f32>,
     normal: vec3<f32>,
     front_face: bool,
+    uv: vec2<f32>,
     material: Material,
+}
+
+fn get_sphere_uv(p: vec3<f32>) -> vec2<f32> {
+    let theta = acos(clamp(-p.y, -1.0, 1.0));
+    let phi = atan2(-p.z, p.x) + PI;
+
+    return vec2<f32>(phi / (2.0 * PI), theta / PI);
+}
+
+fn material_albedo(mat: Material, uv: vec2<f32>) -> vec3<f32> {
+    if mat.tex_id >= 0 {
+        return textureSampleLevel(tex, tex_sampler, vec2<f32>(uv.x, 1.0 - uv.y), 0.0).rgb;
+    }
+    return mat.albedo;
 }
 
 fn hit_sphere(center: vec3<f32>, radius: f32, r: Ray, tmin: f32, tmax: f32) -> f32 {
@@ -221,6 +239,7 @@ fn trace(ray: Ray) -> Hit {
                             let outward = (result.point - s.center) / s.radius;
                             result.front_face = dot(ray.dir, outward) < 0.0;
                             result.normal = select(-outward, outward, result.front_face);
+                            result.uv = get_sphere_uv(outward);
                             result.material = materials[s.material_id];
                         }
                     }
@@ -233,6 +252,7 @@ fn trace(ray: Ray) -> Hit {
                             result.point = ray_at(ray, t);
                             result.front_face = dot(ray.dir, quad.normal) < 0.0;
                             result.normal = select(-quad.normal, quad.normal, result.front_face);
+                            result.uv = vec2(0.0);
                             result.material = materials[quad.material_id];
                         }
                     }
@@ -275,7 +295,7 @@ fn scatter(hit: Hit, ray_in: Ray, state: ptr<function, u32>) -> Scatter {
                 dir = hit.normal;
             }
             s.scattered = Ray(hit.point, dir);
-            s.attenuation = hit.material.albedo;
+            s.attenuation = material_albedo(hit.material, hit.uv);
             s.did_scatter = true;
         }
         case MAT_METAL: {

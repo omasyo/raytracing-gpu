@@ -1,6 +1,12 @@
+use std::thread::scope;
+
 use wgpu::util::DeviceExt;
 
-use crate::{camera::Camera, gpu::GpuContext, scene::Scene};
+use crate::{
+    camera::Camera,
+    gpu::GpuContext,
+    scene::{ImageData, Scene},
+};
 
 pub struct Renderer {
     output_view: wgpu::TextureView,
@@ -18,6 +24,8 @@ pub struct Renderer {
     _quads_buffer: wgpu::Buffer,
     _nodes_buffer: wgpu::Buffer,
     _prim_refs_buffer: wgpu::Buffer,
+    _scene_texture: wgpu::Texture,
+    _scene_sampler: wgpu::Sampler,
 
     blit_pipeline: wgpu::RenderPipeline,
     blit_bind_group: wgpu::BindGroup,
@@ -33,6 +41,7 @@ pub struct Renderer {
 impl Renderer {
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         config: &wgpu::SurfaceConfiguration,
         scene: Scene,
     ) -> Renderer {
@@ -94,6 +103,9 @@ impl Renderer {
         let nodes_buffer = upload_storage(device, "nodes", &scene.nodes);
         let prim_refs_buffer = upload_storage(device, "prim_refs", &scene.prim_refs);
 
+        let (scene_texture, scene_tex_view, scene_sampler) =
+            create_scene_texture(device, queue, scene.texture.as_ref());
+
         let storage_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding: binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -112,6 +124,22 @@ impl Renderer {
                 storage_entry(2),
                 storage_entry(3),
                 storage_entry(4),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
 
@@ -138,6 +166,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: prim_refs_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&scene_tex_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(&scene_sampler),
                 },
             ],
         });
@@ -236,6 +272,8 @@ impl Renderer {
             _quads_buffer: quads_buffer,
             _nodes_buffer: nodes_buffer,
             _prim_refs_buffer: prim_refs_buffer,
+            _scene_texture: scene_texture,
+            _scene_sampler: scene_sampler,
             blit_pipeline,
             blit_bind_group,
             blit_bgl,
@@ -407,6 +445,64 @@ impl Renderer {
 
         self.frame_index += 1;
     }
+}
+
+fn create_scene_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    image: Option<&ImageData>,
+) -> (wgpu::Texture, wgpu::TextureView, wgpu::Sampler) {
+    let dummy = [255, 0, 255, 255];
+
+    let (width, height, pixels): (u32, u32, &[u8]) = match image {
+        Some(img) => (img.width, img.height, &img.pixels),
+        None => (1, 1, &dummy),
+    };
+
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("scene texture"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        pixels,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * width),
+            rows_per_image: Some(height),
+        },
+        size,
+    );
+
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+        ..Default::default()
+    });
+
+    (texture, view, sampler)
 }
 
 fn upload_storage<T: bytemuck::Pod + bytemuck::Zeroable>(

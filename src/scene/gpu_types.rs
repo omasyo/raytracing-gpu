@@ -13,7 +13,8 @@ pub struct GpuMaterial {
     pub kind: u32,
     pub fuzz: f32,
     pub ior: f32,
-    pub _pad: [u32; 2],
+    pub tex_id: i32,
+    pub _pad: u32,
 }
 
 #[repr(C)]

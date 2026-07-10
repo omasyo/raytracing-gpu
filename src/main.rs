@@ -43,9 +43,9 @@ impl ApplicationHandler for App {
 
         let context = pollster::block_on(GpuContext::new(window));
 
-        let scene = scene::bouncing_spheres();
+        let scene = scene::earth();
 
-        let renderer = Renderer::new(&context.device, &context.config, scene);
+        let renderer = Renderer::new(&context.device, &context.queue, &context.config, scene);
 
         context.window.request_redraw();
         self.state = Some(State {

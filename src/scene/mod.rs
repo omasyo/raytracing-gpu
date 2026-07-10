@@ -11,12 +11,33 @@ use crate::{
     },
 };
 
+macro_rules! load_texture {
+    ($path:expr) => {{
+        let bytes = include_bytes!($path);
+        let img = image::load_from_memory(bytes)
+            .expect(concat!("failed to decode ", $path))
+            .to_rgba8();
+        ImageData {
+            width: img.width(),
+            height: img.height(),
+            pixels: img.into_raw(),
+        }
+    }};
+}
+
+pub struct ImageData {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
 pub struct Scene {
     pub spheres: Vec<GpuSphere>,
     pub quads: Vec<GpuQuad>,
     pub materials: Vec<GpuMaterial>,
     pub nodes: Vec<GpuBvhNode>,
     pub prim_refs: Vec<GpuPrimRef>,
+    pub texture: Option<ImageData>,
     pub camera: Camera,
 }
 
@@ -38,18 +59,13 @@ impl SceneBuilder {
     fn build(self, camera: Camera) -> Scene {
         let (nodes, prim_refs) = bvh::build(&self.spheres, &self.quads);
 
-        println!(
-            "Node size is {} and prim_refs size is {}",
-            nodes.len(),
-            prim_refs.len()
-        );
-
         Scene {
             spheres: self.spheres,
             quads: self.quads,
             materials: self.materials,
             nodes,
             prim_refs,
+            texture: None,
             camera,
         }
     }
@@ -66,7 +82,19 @@ impl SceneBuilder {
             kind: MAT_LAMBERTIAN,
             fuzz: 0.0,
             ior: 0.0,
-            _pad: [0, 2],
+            tex_id: -1,
+            _pad: 0,
+        })
+    }
+
+    fn lambertian_textured(&mut self, tex_id: i32) -> u32 {
+        self.push_material(GpuMaterial {
+            albedo: [1.0; 3],
+            kind: MAT_LAMBERTIAN,
+            fuzz: 0.0,
+            ior: 0.0,
+            tex_id,
+            _pad: 0,
         })
     }
 
@@ -76,7 +104,8 @@ impl SceneBuilder {
             kind: MAT_METAL,
             fuzz,
             ior: 0.0,
-            _pad: [0; 2],
+            tex_id: -1,
+            _pad: 0,
         })
     }
 
@@ -86,7 +115,8 @@ impl SceneBuilder {
             kind: MAT_DIELECTRIC,
             fuzz: 0.0,
             ior,
-            _pad: [0; 2],
+            tex_id: -1,
+            _pad: 0,
         })
     }
 
@@ -96,7 +126,8 @@ impl SceneBuilder {
             kind: MAT_DIFFUSE_LIGHT,
             fuzz: 0.0,
             ior: 0.0,
-            _pad: [0; 2],
+            tex_id: -1,
+            _pad: 0,
         })
     }
 
@@ -106,7 +137,8 @@ impl SceneBuilder {
             kind: MAT_ISOTROPIC,
             fuzz: 0.0,
             ior: 0.0,
-            _pad: [0; 2],
+            tex_id: -1,
+            _pad: 0,
         })
     }
 
@@ -205,6 +237,24 @@ pub fn bouncing_spheres() -> Scene {
     };
 
     builder.build(camera)
+}
+
+pub fn earth() -> Scene {
+    let mut builder = SceneBuilder::new();
+    let globe = builder.lambertian_textured(0);
+    builder.sphere(vec3(0.0, 0.0, 0.0), 2.0, globe);
+
+    let camera = Camera {
+        look_from: vec3(0.0, 0.0, 12.0),
+        look_at: vec3(0.0, 0.0, 0.0),
+        up: vec3(0.0, 1.0, 0.0),
+        v_fov: 20.0,
+        focus_dist: 10.0,
+        background: vec3(0.7, 0.8, 1.0),
+    };
+    let mut scene = builder.build(camera);
+    scene.texture = Some(load_texture!("../../assets/earthmap.jpg"));
+    scene
 }
 
 pub fn cornell_box() -> Scene {
