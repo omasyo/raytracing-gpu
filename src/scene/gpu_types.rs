@@ -40,9 +40,32 @@ pub struct GpuQuad {
     pub d: f32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub struct GpuBvhNode {
+    pub aabb_min: [f32; 3],
+    pub left: u32,
+    pub aabb_max: [f32; 3],
+    pub right: u32,
+    pub count: u32,
+    pub _pad: [u32; 3],
+}
+
+pub const PRIM_SPHERE: u32 = 0;
+pub const PRIM_QUAD: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct GpuPrimRef {
+    pub kind: u32,
+    pub index: u32,
+}
+
 // Compile-time proof the strides are what WGSL expects (32 bytes each). If a field
 // is added without fixing the padding, the build fails here instead of rendering
 // garbage.
 const _: () = assert!(std::mem::size_of::<GpuSphere>() == 32);
 const _: () = assert!(std::mem::size_of::<GpuMaterial>() == 32);
 const _: () = assert!(std::mem::size_of::<GpuQuad>() == 80);
+const _: () = assert!(std::mem::size_of::<GpuBvhNode>() == 48);
+const _: () = assert!(std::mem::size_of::<GpuPrimRef>() == 8);

@@ -16,6 +16,8 @@ pub struct Renderer {
     _spheres_buffer: wgpu::Buffer,
     _materials_buffer: wgpu::Buffer,
     _quads_buffer: wgpu::Buffer,
+    _nodes_buffer: wgpu::Buffer,
+    _prim_refs_buffer: wgpu::Buffer,
 
     blit_pipeline: wgpu::RenderPipeline,
     blit_bind_group: wgpu::BindGroup,
@@ -89,6 +91,8 @@ impl Renderer {
         let spheres_buffer = upload_storage(device, "spheres", &scene.spheres);
         let materials_buffer = upload_storage(device, "materials", &scene.materials);
         let quads_buffer = upload_storage(device, "quads", &scene.quads);
+        let nodes_buffer = upload_storage(device, "nodes", &scene.nodes);
+        let prim_refs_buffer = upload_storage(device, "prim_refs", &scene.prim_refs);
 
         let storage_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding: binding,
@@ -102,7 +106,13 @@ impl Renderer {
         };
         let scene_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene bgl"),
-            entries: &[storage_entry(0), storage_entry(1), storage_entry(2)],
+            entries: &[
+                storage_entry(0),
+                storage_entry(1),
+                storage_entry(2),
+                storage_entry(3),
+                storage_entry(4),
+            ],
         });
 
         let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -120,6 +130,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: quads_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: nodes_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: prim_refs_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -216,6 +234,8 @@ impl Renderer {
             _spheres_buffer: spheres_buffer,
             _materials_buffer: materials_buffer,
             _quads_buffer: quads_buffer,
+            _nodes_buffer: nodes_buffer,
+            _prim_refs_buffer: prim_refs_buffer,
             blit_pipeline,
             blit_bind_group,
             blit_bgl,

@@ -35,7 +35,7 @@ impl ApplicationHandler for App {
             .create_window(
                 Window::default_attributes()
                     .with_title("Raytracing wGPU")
-                    .with_inner_size(LogicalSize::new(600.0, 600.0)),
+                    .with_inner_size(LogicalSize::new(800.0, 450.0)),
             )
             .expect("failed to create window");
 
@@ -43,7 +43,7 @@ impl ApplicationHandler for App {
 
         let context = pollster::block_on(GpuContext::new(window));
 
-        let scene = scene::cornell_box();
+        let scene = scene::bouncing_spheres();
 
         let renderer = Renderer::new(&context.device, &context.config, scene);
 

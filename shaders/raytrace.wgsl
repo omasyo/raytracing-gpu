@@ -3,6 +3,7 @@ const MAX_DEPTH = 50u;
 const SAMPLES_PER_FRAME = 1u;
 const T_MIN = 0.001;
 const EPSILON = 1e-8;
+const INF = 1e30;
 
 struct Camera {
     pixel00_loc: vec3<f32>,
@@ -63,8 +64,8 @@ fn near_zero(v: vec3<f32>) -> bool {
 const MAT_LAMBERTIAN = 0u;
 const MAT_METAL = 1u;
 const MAT_DIELECTRIC = 2u;
- const MAT_DIFFUSE_LIGHT = 3u;
- const MAT_ISOTROPIC = 4u;
+const MAT_DIFFUSE_LIGHT = 3u;
+const MAT_ISOTROPIC = 4u;
 
 struct Material {
     albedo: vec3<f32>,
@@ -89,9 +90,27 @@ struct Quad {
     d: f32,
 }
 
+struct BvhNode {
+    aabb_min: vec3<f32>,
+    left: u32,
+    aabb_max: vec3<f32>,
+    right: u32,
+    count: u32,
+}
+
+const PRIM_SPHERE = 0u;
+const PRIM_QUAD = 1u;
+
+struct PrimRef {
+    kind: u32,
+    index: u32,
+}
+
 @group(1) @binding(0) var<storage, read> spheres: array<Sphere>;
 @group(1) @binding(1) var<storage, read> materials: array<Material>;
 @group(1) @binding(2) var<storage, read> quads: array<Quad>;
+@group(1) @binding(3) var<storage, read> nodes: array<BvhNode>;
+@group(1) @binding(4) var<storage, read> prim_refs: array<PrimRef>;
 
 struct Ray {
     origin: vec3<f32>,
@@ -154,38 +173,82 @@ fn hit_quad(quad: Quad, r: Ray, tmin: f32, tmax: f32) -> f32 {
     return t;
 }
 
+fn hit_aabb(bb_min: vec3<f32>, bb_max: vec3<f32>, r: Ray, tmin: f32, tmax: f32) -> bool {
+    let inv = 1.0 / r.dir;
+    let ta = (bb_min - r.origin) * inv;
+    let tb = (bb_max - r.origin) * inv;
+    let tsmall = min(ta, tb);
+    let tbig = max(ta, tb);
+    let tnear = max(max(tsmall.x, tsmall.y), max(tsmall.z, tmin));
+    let tfar = min(min(tbig.x, tbig.y), min(tbig.z, tmax));
+    return tnear < tfar;
+}
+
 fn trace(ray: Ray) -> Hit {
     var result: Hit;
     result.did_hit = false;
-    var closest = 1e30;
 
-    for (var i = 0u; i < arrayLength(&spheres); i++) {
-        let s = spheres[i];
-        let t = hit_sphere(s.center, s.radius, ray, T_MIN, closest);
-        if t > 0.0 {
-            closest = t;
-            result.did_hit = true;
-            result.t = t;
-            result.point = ray_at(ray, t);
-            let outward = (result.point - s.center) / s.radius;
-            result.front_face = dot(ray.dir, outward) < 0.0;
-            result.normal = select(-outward, outward, result.front_face);
-            result.material = materials[s.material_id];
+    if arrayLength(&nodes) == 0u {
+        return result;
+    }
+    var stack: array<u32, 32>; // max depth; ~log2(N), 32 is ample;; is it?
+    var sp = 0u;
+    stack[sp] = 0u;
+    sp += 1;
+
+    while sp > 0 {
+        sp -= 1;
+        let node = nodes[stack[sp]];
+
+        let closest = select(INF, result.t, result.did_hit);
+        if !hit_aabb(node.aabb_min, node.aabb_max, ray, T_MIN, closest) {
+            continue;
+        }
+
+        if node.count > 0 { // Node count > 0 means leaf
+            for (var i = 0u; i < node.count; i++) {
+                let prim_ref = prim_refs[node.left + i];
+                let cur_t = select(INF, result.t, result.did_hit);
+
+                switch prim_ref.kind {
+                    case PRIM_SPHERE: {
+                        let s = spheres[prim_ref.index];
+                        let t = hit_sphere(s.center, s.radius, ray, T_MIN, cur_t);
+                        if t > 0.0 {
+                            result.did_hit = true;
+                            result.t = t;
+                            result.point = ray_at(ray, t);
+                            let outward = (result.point - s.center) / s.radius;
+                            result.front_face = dot(ray.dir, outward) < 0.0;
+                            result.normal = select(-outward, outward, result.front_face);
+                            result.material = materials[s.material_id];
+                        }
+                    }
+                    case PRIM_QUAD: {
+                        let quad = quads[prim_ref.index];
+                        let t = hit_quad(quad, ray, T_MIN, cur_t);
+                        if t > 0.0 {
+                            result.did_hit = true;
+                            result.t = t;
+                            result.point = ray_at(ray, t);
+                            result.front_face = dot(ray.dir, quad.normal) < 0.0;
+                            result.normal = select(-quad.normal, quad.normal, result.front_face);
+                            result.material = materials[quad.material_id];
+                        }
+                    }
+                    default: {}
+                }
+            }
+        } else {
+            // if (sp + 2u <= 32u) { //DO we want to guard against this, better to crash?
+            stack[sp] = node.left;
+            sp += 1;
+            stack[sp] = node.right;
+            sp += 1;
+            // }
         }
     }
-    for (var i = 0u; i < arrayLength(&quads); i++) {
-        let quad = quads[i];
-        let t = hit_quad(quad, ray, T_MIN, closest);
-        if t > 0.0 {
-            closest = t;
-            result.did_hit = true;
-            result.t = t;
-            result.point = ray_at(ray, t);
-            result.front_face = dot(ray.dir, quad.normal) < 0.0;
-            result.normal = select(-quad.normal, quad.normal, result.front_face);
-            result.material = materials[quad.material_id];
-        }
-    }
+
     return result;
 }
 

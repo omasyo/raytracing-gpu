@@ -1,19 +1,22 @@
+mod bvh;
+mod gpu_types;
+
 use glam::{Vec3, vec3};
 
 use crate::{
     camera::Camera,
     scene::gpu_types::{
-        GpuMaterial, GpuQuad, GpuSphere, MAT_DIELECTRIC, MAT_DIFFUSE_LIGHT, MAT_ISOTROPIC,
-        MAT_LAMBERTIAN, MAT_METAL,
+        GpuBvhNode, GpuMaterial, GpuPrimRef, GpuQuad, GpuSphere, MAT_DIELECTRIC, MAT_DIFFUSE_LIGHT,
+        MAT_ISOTROPIC, MAT_LAMBERTIAN, MAT_METAL,
     },
 };
-
-mod gpu_types;
 
 pub struct Scene {
     pub spheres: Vec<GpuSphere>,
     pub quads: Vec<GpuQuad>,
     pub materials: Vec<GpuMaterial>,
+    pub nodes: Vec<GpuBvhNode>,
+    pub prim_refs: Vec<GpuPrimRef>,
     pub camera: Camera,
 }
 
@@ -29,6 +32,25 @@ impl SceneBuilder {
             spheres: Vec::new(),
             quads: Vec::new(),
             materials: Vec::new(),
+        }
+    }
+
+    fn build(self, camera: Camera) -> Scene {
+        let (nodes, prim_refs) = bvh::build(&self.spheres, &self.quads);
+
+        println!(
+            "Node size is {} and prim_refs size is {}",
+            nodes.len(),
+            prim_refs.len()
+        );
+
+        Scene {
+            spheres: self.spheres,
+            quads: self.quads,
+            materials: self.materials,
+            nodes,
+            prim_refs,
+            camera,
         }
     }
 
@@ -182,12 +204,7 @@ pub fn bouncing_spheres() -> Scene {
         background: vec3(0.7, 0.8, 1.0),
     };
 
-    Scene {
-        spheres: builder.spheres,
-        quads: builder.quads,
-        materials: builder.materials,
-        camera: camera,
-    }
+    builder.build(camera)
 }
 
 pub fn cornell_box() -> Scene {
@@ -254,12 +271,7 @@ pub fn cornell_box() -> Scene {
         background: Vec3::ZERO,
     };
 
-    Scene {
-        spheres: builder.spheres,
-        quads: builder.quads,
-        materials: builder.materials,
-        camera: camera,
-    }
+    builder.build(camera)
 }
 
 fn random_vector() -> Vec3 {
