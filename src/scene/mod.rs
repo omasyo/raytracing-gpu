@@ -56,8 +56,7 @@ struct SceneBuilder {
     materials: Vec<GpuMaterial>,
     textures: Vec<GpuTexture>,
 
-    transforms_fwd: Vec<Mat4>,
-    transforms_inv: Vec<GpuTransform>,
+    transforms: Vec<Mat4>,
 }
 
 impl SceneBuilder {
@@ -67,14 +66,22 @@ impl SceneBuilder {
             quads: Vec::new(),
             materials: Vec::new(),
             textures: Vec::new(),
-            transforms_fwd: Vec::new(),
-            transforms_inv: Vec::new(),
+            transforms: Vec::new(),
         }
     }
 
     fn build(self, camera: Camera) -> Scene {
-        let (nodes, prim_refs) = bvh::build(&self.spheres, &self.quads, &self.transforms_fwd);
+        let (nodes, prim_refs) = bvh::build(&self.spheres, &self.quads, &self.transforms);
         let perlin = perlin::generate();
+
+        let transforms_inv: Vec<_> = self
+            .transforms
+            .iter()
+            .map(|t| GpuTransform {
+                m: t.inverse().to_cols_array(),
+            })
+            .collect();
+
         Scene {
             spheres: self.spheres,
             quads: self.quads,
@@ -85,19 +92,17 @@ impl SceneBuilder {
             image: None,
             perlin_rand_vec: perlin.rand_vec,
             perlin_perm: perlin.perm,
-            transforms: self.transforms_inv,
+            transforms: transforms_inv,
             camera,
         }
     }
 
     fn rotate_y_translate(&mut self, degrees: f32, offset: Vec3) -> i32 {
-        let fwd = Mat4::from_translation(offset) * Mat4::from_rotation_y(degrees.to_radians());
+        let transform =
+            Mat4::from_translation(offset) * Mat4::from_rotation_y(degrees.to_radians());
 
-        let id = self.transforms_fwd.len() as i32;
-        self.transforms_fwd.push(fwd);
-        self.transforms_inv.push(GpuTransform {
-            m: fwd.inverse().to_cols_array(),
-        });
+        let id = self.transforms.len() as i32;
+        self.transforms.push(transform);
         id
     }
 
