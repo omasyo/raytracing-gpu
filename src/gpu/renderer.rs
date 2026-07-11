@@ -7,6 +7,7 @@ use crate::{
 };
 
 pub struct Renderer {
+    output_texture: wgpu::Texture,
     output_view: wgpu::TextureView,
 
     camera: Camera,
@@ -277,17 +278,19 @@ impl Renderer {
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
 
-        let (output_view, compute_bind_group, blit_bind_group) = Self::create_targets(
-            device,
-            config.width,
-            config.height,
-            &compute_bgl,
-            &blit_bgl,
-            &sampler,
-            &camera_buffer,
-        );
+        let (output_texture, output_view, compute_bind_group, blit_bind_group) =
+            Self::create_targets(
+                device,
+                config.width,
+                config.height,
+                &compute_bgl,
+                &blit_bgl,
+                &sampler,
+                &camera_buffer,
+            );
 
         Renderer {
+            output_texture,
             output_view,
             camera: scene.camera,
             camera_buffer,
@@ -320,15 +323,17 @@ impl Renderer {
         if config.width == 0 || config.height == 0 {
             return;
         }
-        let (output_view, compute_bind_group, blit_bind_group) = Self::create_targets(
-            device,
-            config.width,
-            config.height,
-            &self.compute_bgl,
-            &self.blit_bgl,
-            &self.sampler,
-            &self.camera_buffer,
-        );
+        let (output_texture, output_view, compute_bind_group, blit_bind_group) =
+            Self::create_targets(
+                device,
+                config.width,
+                config.height,
+                &self.compute_bgl,
+                &self.blit_bgl,
+                &self.sampler,
+                &self.camera_buffer,
+            );
+        self.output_texture = output_texture;
         self.output_view = output_view;
         self.compute_bind_group = compute_bind_group;
         self.blit_bind_group = blit_bind_group;
@@ -345,6 +350,99 @@ impl Renderer {
         self.frame_index
     }
 
+    pub fn camera(&self) -> &Camera {
+        &self.camera
+    }
+
+    pub fn set_camera(&mut self, camera: Camera) {
+        self.camera = camera;
+        self.reset_accumulation();
+    }
+
+    pub fn save_png(&self, ctx: &GpuContext, path: &str) {
+        let width = self.width;
+        let height = self.height;
+
+        let unpadded = width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded = unpadded.div_ceil(align) * align;
+
+        let staging = ctx.device.create_buffer(&wgpu::wgt::BufferDescriptor {
+            label: Some("png readback"),
+            size: (padded as u64) * (height as u64),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&wgpu::wgt::CommandEncoderDescriptor {
+                label: Some("png copy"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.output_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        ctx.queue.submit(std::iter::once(encoder.finish()));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = ctx.device.poll(wgpu::wgt::PollType::wait_indefinitely());
+
+        match rx.recv() {
+            Ok(Ok(())) => {}
+            _ => {
+                log::error!("PNG readback: buffer mapping failed");
+                return;
+            }
+        }
+
+        let Ok(data) = staging.slice(..).get_mapped_range() else {
+            log::error!("PNG readback: faled to get mapped range");
+            return;
+        };
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for row in 0..height as usize {
+            let start = row * padded as usize;
+            let row_bytes = &data[start..(start + unpadded as usize)];
+            for px in row_bytes.chunks_exact(4) {
+                pixels.push(linear_to_srgb_byte(px[0]));
+                pixels.push(linear_to_srgb_byte(px[1]));
+                pixels.push(linear_to_srgb_byte(px[2]));
+                pixels.push(px[3]);
+            }
+        }
+        drop(data);
+        staging.unmap();
+
+        match image::RgbaImage::from_raw(width, height, pixels) {
+            Some(img) => match img.save(path) {
+                Ok(()) => log::info!("saved {path} ({width}x{height})"),
+                Err(e) => log::error!("failed to write {path}: {e}"),
+            },
+            None => log::error!("PNG readback: pixel buffer wrong size"),
+        }
+    }
+
     fn create_targets(
         device: &wgpu::Device,
         width: u32,
@@ -353,7 +451,12 @@ impl Renderer {
         blit_bgl: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         camera_buffer: &wgpu::Buffer,
-    ) -> (wgpu::TextureView, wgpu::BindGroup, wgpu::BindGroup) {
+    ) -> (
+        wgpu::Texture,
+        wgpu::TextureView,
+        wgpu::BindGroup,
+        wgpu::BindGroup,
+    ) {
         let texture = device.create_texture(&wgpu::wgt::TextureDescriptor {
             label: Some("output texture"),
             size: wgpu::Extent3d {
@@ -365,7 +468,9 @@ impl Renderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -412,7 +517,7 @@ impl Renderer {
             ],
         });
 
-        (view, compute_bind_group, blit_bind_group)
+        (texture, view, compute_bind_group, blit_bind_group)
     }
 
     pub fn render(&mut self, ctx: &GpuContext) {
@@ -551,4 +656,14 @@ fn upload_storage<T: bytemuck::Pod + bytemuck::Zeroable>(
         contents: bytemuck::cast_slice(&owned),
         usage: wgpu::BufferUsages::STORAGE,
     })
+}
+
+fn linear_to_srgb_byte(v: u8) -> u8 {
+    let c = v as f32 / 255.0;
+    let s = if c <= 0.0031308 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
