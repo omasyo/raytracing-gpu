@@ -273,8 +273,8 @@ impl SceneBuilder {
     }
 
     fn cuboid_with(&mut self, a: Vec3, b: Vec3, material_id: u32, transform_id: i32) {
-        let min = Vec3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z));
-        let max = Vec3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z));
+        let min = vec3(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z));
+        let max = vec3(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z));
 
         let dx = vec3(max.x - min.x, 0.0, 0.0);
         let dy = vec3(0.0, max.y - min.y, 0.0);
@@ -362,7 +362,7 @@ pub fn bouncing_spheres() -> Scene {
 pub fn checkered_spheres() -> Scene {
     let mut builder = SceneBuilder::new();
 
-    let checker = builder.tex_checker(0.32, Vec3::new(0.2, 0.3, 0.1), Vec3::new(0.9, 0.9, 0.9));
+    let checker = builder.tex_checker(0.32, vec3(0.2, 0.3, 0.1), vec3(0.9, 0.9, 0.9));
     let material = builder.mat_lambertian_textured(checker);
     builder.sphere(vec3(0.0, -10.0, 0.0), 10.0, material);
 
@@ -422,9 +422,9 @@ pub fn perlin_spheres() -> Scene {
 pub fn cornell_box() -> Scene {
     let mut builder = SceneBuilder::new();
 
-    let red = builder.mat_lambertian(Vec3::new(0.65, 0.05, 0.05));
-    let white = builder.mat_lambertian(Vec3::new(0.73, 0.73, 0.73));
-    let green = builder.mat_lambertian(Vec3::new(0.12, 0.45, 0.15));
+    let red = builder.mat_lambertian(vec3(0.65, 0.05, 0.05));
+    let white = builder.mat_lambertian(vec3(0.73, 0.73, 0.73));
+    let green = builder.mat_lambertian(vec3(0.12, 0.45, 0.15));
     let light = builder.mat_diffuse_light(Vec3::splat(15.0));
 
     builder.quad(
@@ -499,7 +499,7 @@ pub fn test() -> Scene {
     let m = builder.mat_lambertian(vec3(0.4, 0.2, 0.1));
     builder.sphere(vec3(-4.0, 1.0, 0.0), 1.0, m);
 
-    let checker = builder.tex_checker(0.32, Vec3::new(0.2, 0.3, 0.1), Vec3::new(0.9, 0.9, 0.9));
+    let checker = builder.tex_checker(0.32, vec3(0.2, 0.3, 0.1), vec3(0.9, 0.9, 0.9));
     let material = builder.mat_metal_textured(checker, 0.0);
     let translate = builder.rotate_y_translate(0.0, vec3(0.0, 0.0, 2.0));
 
