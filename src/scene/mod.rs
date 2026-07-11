@@ -43,7 +43,7 @@ pub struct Scene {
     pub nodes: Vec<GpuBvhNode>,
     pub prim_refs: Vec<GpuPrimRef>,
     pub textures: Vec<GpuTexture>,
-    pub texture: Option<ImageData>,
+    pub image: Option<ImageData>,
     pub perlin_rand_vec: Vec<[f32; 4]>,
     pub perlin_perm: Vec<u32>,
     pub camera: Camera,
@@ -76,7 +76,7 @@ impl SceneBuilder {
             nodes,
             prim_refs,
             textures: self.textures,
-            texture: None,
+            image: None,
             perlin_rand_vec: perlin.rand_vec,
             perlin_perm: perlin.perm,
             camera,
@@ -95,7 +95,7 @@ impl SceneBuilder {
         id
     }
 
-    fn solid_tex(&mut self, color: Vec3) -> i32 {
+    fn tex_solid(&mut self, color: Vec3) -> i32 {
         self.push_texture(GpuTexture {
             color0: color.to_array(),
             kind: TEX_SOLID,
@@ -104,7 +104,7 @@ impl SceneBuilder {
         })
     }
 
-    fn checker_tex(&mut self, scale: f32, even: Vec3, odd: Vec3) -> i32 {
+    fn tex_checker(&mut self, scale: f32, even: Vec3, odd: Vec3) -> i32 {
         self.push_texture(GpuTexture {
             color0: even.to_array(),
             kind: TEX_CHECKER,
@@ -113,7 +113,7 @@ impl SceneBuilder {
         })
     }
 
-    fn noise_tex(&mut self, scale: f32) -> i32 {
+    fn tex_noise(&mut self, scale: f32) -> i32 {
         self.push_texture(GpuTexture {
             color0: [1.0; 3],
             kind: TEX_NOISE,
@@ -122,7 +122,7 @@ impl SceneBuilder {
         })
     }
 
-    fn image_tex(&mut self) -> i32 {
+    fn tex_image(&mut self) -> i32 {
         self.push_texture(GpuTexture {
             color0: [1.0; 3],
             kind: TEX_IMAGE,
@@ -131,7 +131,7 @@ impl SceneBuilder {
         })
     }
 
-    fn lambertian(&mut self, albedo: Vec3) -> u32 {
+    fn mat_lambertian(&mut self, albedo: Vec3) -> u32 {
         self.push_material(GpuMaterial {
             albedo: albedo.to_array(),
             kind: MAT_LAMBERTIAN,
@@ -142,7 +142,7 @@ impl SceneBuilder {
         })
     }
 
-    fn lambertian_textured(&mut self, tex_id: i32) -> u32 {
+    fn mat_lambertian_textured(&mut self, tex_id: i32) -> u32 {
         self.push_material(GpuMaterial {
             albedo: [1.0; 3],
             kind: MAT_LAMBERTIAN,
@@ -153,7 +153,7 @@ impl SceneBuilder {
         })
     }
 
-    fn metal(&mut self, albedo: Vec3, fuzz: f32) -> u32 {
+    fn mat_metal(&mut self, albedo: Vec3, fuzz: f32) -> u32 {
         self.push_material(GpuMaterial {
             albedo: albedo.to_array(),
             kind: MAT_METAL,
@@ -164,7 +164,7 @@ impl SceneBuilder {
         })
     }
 
-    fn metal_textured(&mut self, tex_id: i32, fuzz: f32) -> u32 {
+    fn mat_metal_textured(&mut self, tex_id: i32, fuzz: f32) -> u32 {
         self.push_material(GpuMaterial {
             albedo: [1.0; 3],
             kind: MAT_METAL,
@@ -175,7 +175,7 @@ impl SceneBuilder {
         })
     }
 
-    fn dielectric(&mut self, ior: f32) -> u32 {
+    fn mat_dielectric(&mut self, ior: f32) -> u32 {
         self.push_material(GpuMaterial {
             albedo: [1.0; 3],
             kind: MAT_DIELECTRIC,
@@ -186,7 +186,7 @@ impl SceneBuilder {
         })
     }
 
-    fn diffuse_light(&mut self, emit: Vec3) -> u32 {
+    fn mat_diffuse_light(&mut self, emit: Vec3) -> u32 {
         self.push_material(GpuMaterial {
             albedo: emit.to_array(),
             kind: MAT_DIFFUSE_LIGHT,
@@ -197,7 +197,7 @@ impl SceneBuilder {
         })
     }
 
-    fn isotropic(&mut self, albedo: Vec3) -> u32 {
+    fn mat_isotropic(&mut self, albedo: Vec3) -> u32 {
         self.push_material(GpuMaterial {
             albedo: albedo.to_array(),
             kind: MAT_ISOTROPIC,
@@ -256,7 +256,7 @@ impl SceneBuilder {
 pub fn bouncing_spheres() -> Scene {
     let mut builder = SceneBuilder::new();
 
-    let ground = builder.lambertian(Vec3::splat(0.5));
+    let ground = builder.mat_lambertian(Vec3::splat(0.5));
     builder.sphere(vec3(0.0, -1000.0, 0.0), 1000.0, ground);
 
     for a in -11..11 {
@@ -271,26 +271,26 @@ pub fn bouncing_spheres() -> Scene {
             if (center - vec3(4.0, 0.2, 0.0)).length() > 0.9 {
                 if choose_mat < 0.8 {
                     let albedo = random_vector() * random_vector();
-                    let m = builder.lambertian(albedo);
+                    let m = builder.mat_lambertian(albedo);
                     builder.sphere(center, 0.2, m);
                 } else if choose_mat < 0.95 {
                     let albedo = random_vector_range(0.5, 1.0);
                     let fuzz = rand::random_range(0.0..=0.5);
-                    let m = builder.metal(albedo, fuzz);
+                    let m = builder.mat_metal(albedo, fuzz);
                     builder.sphere(center, 0.2, m);
                 } else {
-                    let m = builder.dielectric(1.5);
+                    let m = builder.mat_dielectric(1.5);
                     builder.sphere(center, 0.2, m);
                 }
             }
         }
     }
 
-    let m = builder.dielectric(1.5);
+    let m = builder.mat_dielectric(1.5);
     builder.sphere(vec3(0.0, 1.0, 0.0), 1.0, m);
-    let m = builder.lambertian(vec3(0.4, 0.2, 0.1));
+    let m = builder.mat_lambertian(vec3(0.4, 0.2, 0.1));
     builder.sphere(vec3(-4.0, 1.0, 0.0), 1.0, m);
-    let m = builder.metal(vec3(0.7, 0.6, 0.5), 0.0);
+    let m = builder.mat_metal(vec3(0.7, 0.6, 0.5), 0.0);
     builder.sphere(vec3(4.0, 1.0, 0.0), 1.0, m);
 
     let camera = Camera {
@@ -308,8 +308,8 @@ pub fn bouncing_spheres() -> Scene {
 pub fn checkered_spheres() -> Scene {
     let mut builder = SceneBuilder::new();
 
-    let checker = builder.checker_tex(0.32, Vec3::new(0.2, 0.3, 0.1), Vec3::new(0.9, 0.9, 0.9));
-    let material = builder.lambertian_textured(checker);
+    let checker = builder.tex_checker(0.32, Vec3::new(0.2, 0.3, 0.1), Vec3::new(0.9, 0.9, 0.9));
+    let material = builder.mat_lambertian_textured(checker);
     builder.sphere(vec3(0.0, -10.0, 0.0), 10.0, material);
 
     builder.sphere(vec3(0.0, 10.0, 0.0), 10.0, material);
@@ -329,8 +329,8 @@ pub fn checkered_spheres() -> Scene {
 pub fn earth() -> Scene {
     let mut builder = SceneBuilder::new();
 
-    let tex = builder.image_tex();
-    let globe = builder.lambertian_textured(tex);
+    let tex = builder.tex_image();
+    let globe = builder.mat_lambertian_textured(tex);
     builder.sphere(vec3(0.0, 0.0, 0.0), 2.0, globe);
 
     let camera = Camera {
@@ -342,14 +342,14 @@ pub fn earth() -> Scene {
         background: vec3(0.7, 0.8, 1.0),
     };
     let mut scene = builder.build(camera);
-    scene.texture = Some(load_texture!("../../assets/earthmap.jpg"));
+    scene.image = Some(load_texture!("../../assets/earthmap.jpg"));
     scene
 }
 
 pub fn perlin_spheres() -> Scene {
     let mut builder = SceneBuilder::new();
-    let noise = builder.noise_tex(4.0);
-    let mat = builder.lambertian_textured(noise);
+    let noise = builder.tex_noise(4.0);
+    let mat = builder.mat_lambertian_textured(noise);
     builder.sphere(vec3(0.0, -1000.0, 0.0), 1000.0, mat);
     builder.sphere(vec3(0.0, 2.0, 0.0), 2.0, mat);
 
@@ -368,10 +368,10 @@ pub fn perlin_spheres() -> Scene {
 pub fn cornell_box() -> Scene {
     let mut builder = SceneBuilder::new();
 
-    let red = builder.lambertian(Vec3::new(0.65, 0.05, 0.05));
-    let white = builder.lambertian(Vec3::new(0.73, 0.73, 0.73));
-    let green = builder.lambertian(Vec3::new(0.12, 0.45, 0.15));
-    let light = builder.diffuse_light(Vec3::splat(15.0));
+    let red = builder.mat_lambertian(Vec3::new(0.65, 0.05, 0.05));
+    let white = builder.mat_lambertian(Vec3::new(0.73, 0.73, 0.73));
+    let green = builder.mat_lambertian(Vec3::new(0.12, 0.45, 0.15));
+    let light = builder.mat_diffuse_light(Vec3::splat(15.0));
 
     builder.quad(
         vec3(555.0, 0.0, 0.0),
@@ -435,16 +435,16 @@ pub fn cornell_box() -> Scene {
 pub fn test() -> Scene {
     let mut builder = SceneBuilder::new();
 
-    let ground = builder.lambertian(Vec3::splat(0.5));
+    let ground = builder.mat_lambertian(Vec3::splat(0.5));
     builder.sphere(vec3(0.0, -1000.0, 0.0), 1000.0, ground);
 
-    let m = builder.dielectric(1.5);
+    let m = builder.mat_dielectric(1.5);
     builder.sphere(vec3(0.0, 1.0, 0.0), 1.0, m);
-    let m = builder.lambertian(vec3(0.4, 0.2, 0.1));
+    let m = builder.mat_lambertian(vec3(0.4, 0.2, 0.1));
     builder.sphere(vec3(-4.0, 1.0, 0.0), 1.0, m);
 
-    let checker = builder.checker_tex(0.32, Vec3::new(0.2, 0.3, 0.1), Vec3::new(0.9, 0.9, 0.9));
-    let material = builder.metal_textured(checker, 0.0);
+    let checker = builder.tex_checker(0.32, Vec3::new(0.2, 0.3, 0.1), Vec3::new(0.9, 0.9, 0.9));
+    let material = builder.mat_metal_textured(checker, 0.0);
     builder.sphere(vec3(4.0, 1.0, 0.0), 1.0, material);
 
     let camera = Camera {
@@ -457,6 +457,6 @@ pub fn test() -> Scene {
     };
 
     let mut scene = builder.build(camera);
-    scene.texture = Some(load_texture!("../../assets/earthmap.jpg"));
+    scene.image = Some(load_texture!("../../assets/earthmap.jpg"));
     scene
 }

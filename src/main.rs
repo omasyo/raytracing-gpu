@@ -13,7 +13,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::gpu::{GpuContext, renderer::Renderer};
+use crate::gpu::{GpuContext, Renderer};
 
 struct State {
     context: GpuContext,

@@ -105,7 +105,7 @@ impl Renderer {
         let prim_refs_buffer = upload_storage(device, "prim_refs", &scene.prim_refs);
 
         let (scene_texture, scene_tex_view, scene_sampler) =
-            create_scene_texture(device, queue, scene.texture.as_ref());
+            create_scene_texture(device, queue, scene.image.as_ref());
 
         let textures_buffer = upload_storage(device, "textures", &scene.textures);
         let perlin_rand_vec_buffer =
