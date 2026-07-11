@@ -164,6 +164,17 @@ impl SceneBuilder {
         })
     }
 
+    fn metal_textured(&mut self, tex_id: i32, fuzz: f32) -> u32 {
+        self.push_material(GpuMaterial {
+            albedo: [1.0; 3],
+            kind: MAT_METAL,
+            fuzz,
+            ior: 0.0,
+            tex_id,
+            _pad: 0,
+        })
+    }
+
     fn dielectric(&mut self, ior: f32) -> u32 {
         self.push_material(GpuMaterial {
             albedo: [1.0; 3],
@@ -419,4 +430,33 @@ pub fn cornell_box() -> Scene {
     };
 
     builder.build(camera)
+}
+
+pub fn test() -> Scene {
+    let mut builder = SceneBuilder::new();
+
+    let ground = builder.lambertian(Vec3::splat(0.5));
+    builder.sphere(vec3(0.0, -1000.0, 0.0), 1000.0, ground);
+
+    let m = builder.dielectric(1.5);
+    builder.sphere(vec3(0.0, 1.0, 0.0), 1.0, m);
+    let m = builder.lambertian(vec3(0.4, 0.2, 0.1));
+    builder.sphere(vec3(-4.0, 1.0, 0.0), 1.0, m);
+
+    let checker = builder.checker_tex(0.32, Vec3::new(0.2, 0.3, 0.1), Vec3::new(0.9, 0.9, 0.9));
+    let material = builder.metal_textured(checker, 0.0);
+    builder.sphere(vec3(4.0, 1.0, 0.0), 1.0, material);
+
+    let camera = Camera {
+        look_from: vec3(13.0, 2.0, 3.0),
+        look_at: vec3(0.0, 0.0, -1.0),
+        up: vec3(0.0, 1.0, 0.0),
+        v_fov: 20.0,
+        focus_dist: 10.0,
+        background: vec3(0.7, 0.8, 1.0),
+    };
+
+    let mut scene = builder.build(camera);
+    scene.texture = Some(load_texture!("../../assets/earthmap.jpg"));
+    scene
 }

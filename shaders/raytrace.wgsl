@@ -209,7 +209,7 @@ fn texture_value(t: Texture, uv: vec2<f32>, p: vec3<f32>) -> vec3<f32> {
         case TEX_IMAGE: {
             return textureSampleLevel(tex, tex_sampler, vec2<f32>(uv.x, 1.0 - uv.y), 0.0).rgb;
         }
-        case 3u: {
+        case TEX_NOISE: {
             let n = 0.5 * (1.0 + sin(t.scale * p.z + 10.0 * turbulence(p, 7)));
             return vec3<f32>(n);
         }
@@ -379,7 +379,7 @@ fn scatter(hit: Hit, ray_in: Ray, state: ptr<function, u32>) -> Scatter {
         case MAT_METAL: {
             let reflected = reflect(normalize(ray_in.dir), hit.normal) + hit.material.fuzz * random_unit_vector(state);
             s.scattered = Ray(hit.point, reflected);
-            s.attenuation = hit.material.albedo;
+            s.attenuation = material_albedo(hit.material, hit.uv, hit.point);
             s.did_scatter = dot(reflected, hit.normal) > 0.0;
         }
         case MAT_DIELECTRIC: {
