@@ -1,6 +1,7 @@
 mod camera;
 mod gpu;
 mod scene;
+mod util;
 
 use std::sync::Arc;
 
@@ -43,7 +44,7 @@ impl ApplicationHandler for App {
 
         let context = pollster::block_on(GpuContext::new(window));
 
-        let scene = scene::earth();
+        let scene = scene::checkered_spheres();
 
         let renderer = Renderer::new(&context.device, &context.queue, &context.config, scene);
 

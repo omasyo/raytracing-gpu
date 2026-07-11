@@ -42,7 +42,7 @@ impl GpuContext {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("main device"),
                 required_features: wgpu::Features::empty(),
-                required_limits: Default::default(),
+                required_limits: adapter.limits(),
                 experimental_features: Default::default(),
                 memory_hints: Default::default(),
                 trace: wgpu::Trace::Off,

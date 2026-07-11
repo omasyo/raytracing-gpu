@@ -67,12 +67,27 @@ const MAT_DIELECTRIC = 2u;
 const MAT_DIFFUSE_LIGHT = 3u;
 const MAT_ISOTROPIC = 4u;
 
+ const TEX_SOLID: u32 = 0u;
+ const TEX_CHECKER: u32 = 1u;
+ const TEX_IMAGE: u32 = 2u;
+ const TEX_NOISE: u32 = 3u;
+
+const PRIM_SPHERE = 0u;
+const PRIM_QUAD = 1u;
+
 struct Material {
     albedo: vec3<f32>,
     kind: u32,
     fuzz: f32,
     ior: f32,
     tex_id: i32,
+}
+
+struct Texture {
+    color0: vec3<f32>,
+    kind: u32,
+    color1: vec3<f32>,
+    scale: f32,
 }
 
 struct Sphere {
@@ -99,9 +114,6 @@ struct BvhNode {
     count: u32,
 }
 
-const PRIM_SPHERE = 0u;
-const PRIM_QUAD = 1u;
-
 struct PrimRef {
     kind: u32,
     index: u32,
@@ -114,6 +126,9 @@ struct PrimRef {
 @group(1) @binding(4) var<storage, read> prim_refs: array<PrimRef>;
 @group(1) @binding(5) var tex: texture_2d<f32>;
 @group(1) @binding(6) var tex_sampler: sampler;
+@group(1) @binding(7) var<storage, read> textures: array<Texture>;
+@group(1) @binding(8) var<storage, read> perlin_randvec: array<vec4<f32>>;
+@group(1) @binding(9) var<storage, read> perlin_perm: array<u32>;
 
 struct Ray {
     origin: vec3<f32>,
@@ -141,9 +156,72 @@ fn get_sphere_uv(p: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(phi / (2.0 * PI), theta / PI);
 }
 
-fn material_albedo(mat: Material, uv: vec2<f32>) -> vec3<f32> {
+fn perlin_noise(p: vec3<f32>) -> f32 {
+    let floor = floor(p);
+    let uvw = p - floor;
+    let hermite = uvw * uvw * (3.0 - 2.0 * uvw);
+    let ijk = vec3<i32>(floor);
+
+    var accum = 0.0;
+    for (var di = 0; di < 2; di++) {
+        for (var dj = 0; dj < 2; dj++) {
+            for (var dk = 0; dk < 2; dk++) {
+                let ix = u32((ijk.x + di) & 255);
+                let iy = u32((ijk.y + dj) & 255);
+                let iz = u32((ijk.z + dk) & 255);
+                let idx = perlin_perm[ix] ^ perlin_perm[256u + iy] ^ perlin_perm[512u + iz];
+                let c = perlin_randvec[idx].xyz;
+
+                let f = vec3<f32>(f32(di), f32(dj), f32(dk));
+                let weight = uvw - f;
+                let interp = (f * hermite + (1.0 - f) * (1.0 - hermite));
+                accum += interp.x * interp.y * interp.z * dot(c, weight);
+            }
+        }
+    }
+    return accum;
+}
+
+fn turbulence(p: vec3<f32>, depth: i32) -> f32 {
+    var acc = 0.0;
+    var temp_p = p;
+    var weight = 1.0;
+
+    for (var i = 0; i < depth; i++) {
+        acc += weight * perlin_noise(temp_p);
+        weight *= 0.5;
+        temp_p *= 2.0;
+    }
+
+    return abs(acc);
+}
+
+fn texture_value(t: Texture, uv: vec2<f32>, p: vec3<f32>) -> vec3<f32> {
+    switch t.kind {
+        case TEX_SOLID: {
+            return t.color0;
+        }
+        case TEX_CHECKER: {
+            let s = vec3<i32>(floor(t.scale * p));
+            let parity = (s.x + s.y + s.z) & 1;
+            return select(t.color0, t.color1, parity == 1);
+        }
+        case TEX_IMAGE: {
+            return textureSampleLevel(tex, tex_sampler, vec2<f32>(uv.x, 1.0 - uv.y), 0.0).rgb;
+        }
+        case 3u: {
+            let n = 0.5 * (1.0 + sin(t.scale * p.z + 10.0 * turbulence(p, 7)));
+            return vec3<f32>(n);
+        }
+        default: {
+            return vec3(1.0, 0.0, 1.0); //Return Magenta if no match
+        }
+    }
+}
+
+fn material_albedo(mat: Material, uv: vec2<f32>, p: vec3<f32>) -> vec3<f32> {
     if mat.tex_id >= 0 {
-        return textureSampleLevel(tex, tex_sampler, vec2<f32>(uv.x, 1.0 - uv.y), 0.0).rgb;
+        return texture_value(textures[mat.tex_id], uv, p);
     }
     return mat.albedo;
 }
@@ -295,7 +373,7 @@ fn scatter(hit: Hit, ray_in: Ray, state: ptr<function, u32>) -> Scatter {
                 dir = hit.normal;
             }
             s.scattered = Ray(hit.point, dir);
-            s.attenuation = material_albedo(hit.material, hit.uv);
+            s.attenuation = material_albedo(hit.material, hit.uv, hit.point);
             s.did_scatter = true;
         }
         case MAT_METAL: {

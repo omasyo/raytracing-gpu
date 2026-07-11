@@ -6,6 +6,14 @@ pub const MAT_DIELECTRIC: u32 = 2;
 pub const MAT_DIFFUSE_LIGHT: u32 = 3;
 pub const MAT_ISOTROPIC: u32 = 4;
 
+pub const TEX_SOLID: u32 = 0;
+pub const TEX_CHECKER: u32 = 1;
+pub const TEX_IMAGE: u32 = 2;
+pub const TEX_NOISE: u32 = 3;
+
+pub const PRIM_SPHERE: u32 = 0;
+pub const PRIM_QUAD: u32 = 1;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuMaterial {
@@ -15,6 +23,15 @@ pub struct GpuMaterial {
     pub ior: f32,
     pub tex_id: i32,
     pub _pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct GpuTexture {
+    pub color0: [f32; 3],
+    pub kind: u32,
+    pub color1: [f32; 3],
+    pub scale: f32,
 }
 
 #[repr(C)]
@@ -52,9 +69,6 @@ pub struct GpuBvhNode {
     pub _pad: [u32; 3],
 }
 
-pub const PRIM_SPHERE: u32 = 0;
-pub const PRIM_QUAD: u32 = 1;
-
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuPrimRef {
@@ -65,8 +79,9 @@ pub struct GpuPrimRef {
 // Compile-time proof the strides are what WGSL expects (32 bytes each). If a field
 // is added without fixing the padding, the build fails here instead of rendering
 // garbage.
-const _: () = assert!(std::mem::size_of::<GpuSphere>() == 32);
 const _: () = assert!(std::mem::size_of::<GpuMaterial>() == 32);
+const _: () = assert!(std::mem::size_of::<GpuTexture>() == 32);
+const _: () = assert!(std::mem::size_of::<GpuSphere>() == 32);
 const _: () = assert!(std::mem::size_of::<GpuQuad>() == 80);
 const _: () = assert!(std::mem::size_of::<GpuBvhNode>() == 48);
 const _: () = assert!(std::mem::size_of::<GpuPrimRef>() == 8);

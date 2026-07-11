@@ -1,5 +1,3 @@
-use std::thread::scope;
-
 use wgpu::util::DeviceExt;
 
 use crate::{
@@ -24,6 +22,9 @@ pub struct Renderer {
     _quads_buffer: wgpu::Buffer,
     _nodes_buffer: wgpu::Buffer,
     _prim_refs_buffer: wgpu::Buffer,
+    _textures_buffer: wgpu::Buffer,
+    _perlin_rand_vec_buffer: wgpu::Buffer,
+    _perlin_perm_buffer: wgpu::Buffer,
     _scene_texture: wgpu::Texture,
     _scene_sampler: wgpu::Sampler,
 
@@ -106,6 +107,11 @@ impl Renderer {
         let (scene_texture, scene_tex_view, scene_sampler) =
             create_scene_texture(device, queue, scene.texture.as_ref());
 
+        let textures_buffer = upload_storage(device, "textures", &scene.textures);
+        let perlin_rand_vec_buffer =
+            upload_storage(device, "perlin rand vec", &scene.perlin_rand_vec);
+        let perlin_perm_buffer = upload_storage(device, "perlin perm", &scene.perlin_perm);
+
         let storage_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding: binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -140,6 +146,9 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                storage_entry(7),
+                storage_entry(8),
+                storage_entry(9),
             ],
         });
 
@@ -174,6 +183,18 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::Sampler(&scene_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: textures_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: perlin_rand_vec_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: perlin_perm_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -272,6 +293,9 @@ impl Renderer {
             _quads_buffer: quads_buffer,
             _nodes_buffer: nodes_buffer,
             _prim_refs_buffer: prim_refs_buffer,
+            _textures_buffer: textures_buffer,
+            _perlin_rand_vec_buffer: perlin_rand_vec_buffer,
+            _perlin_perm_buffer: perlin_perm_buffer,
             _scene_texture: scene_texture,
             _scene_sampler: scene_sampler,
             blit_pipeline,

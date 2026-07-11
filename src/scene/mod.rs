@@ -1,14 +1,19 @@
+#![allow(dead_code)]
+
 mod bvh;
 mod gpu_types;
+mod perlin;
 
 use glam::{Vec3, vec3};
 
 use crate::{
     camera::Camera,
     scene::gpu_types::{
-        GpuBvhNode, GpuMaterial, GpuPrimRef, GpuQuad, GpuSphere, MAT_DIELECTRIC, MAT_DIFFUSE_LIGHT,
-        MAT_ISOTROPIC, MAT_LAMBERTIAN, MAT_METAL,
+        GpuBvhNode, GpuMaterial, GpuPrimRef, GpuQuad, GpuSphere, GpuTexture, MAT_DIELECTRIC,
+        MAT_DIFFUSE_LIGHT, MAT_ISOTROPIC, MAT_LAMBERTIAN, MAT_METAL, TEX_CHECKER, TEX_IMAGE,
+        TEX_NOISE, TEX_SOLID,
     },
+    util::{random_vector, random_vector_range},
 };
 
 macro_rules! load_texture {
@@ -37,7 +42,10 @@ pub struct Scene {
     pub materials: Vec<GpuMaterial>,
     pub nodes: Vec<GpuBvhNode>,
     pub prim_refs: Vec<GpuPrimRef>,
+    pub textures: Vec<GpuTexture>,
     pub texture: Option<ImageData>,
+    pub perlin_rand_vec: Vec<[f32; 4]>,
+    pub perlin_perm: Vec<u32>,
     pub camera: Camera,
 }
 
@@ -45,6 +53,7 @@ struct SceneBuilder {
     spheres: Vec<GpuSphere>,
     quads: Vec<GpuQuad>,
     materials: Vec<GpuMaterial>,
+    textures: Vec<GpuTexture>,
 }
 
 impl SceneBuilder {
@@ -53,19 +62,23 @@ impl SceneBuilder {
             spheres: Vec::new(),
             quads: Vec::new(),
             materials: Vec::new(),
+            textures: Vec::new(),
         }
     }
 
     fn build(self, camera: Camera) -> Scene {
         let (nodes, prim_refs) = bvh::build(&self.spheres, &self.quads);
-
+        let perlin = perlin::generate();
         Scene {
             spheres: self.spheres,
             quads: self.quads,
             materials: self.materials,
             nodes,
             prim_refs,
+            textures: self.textures,
             texture: None,
+            perlin_rand_vec: perlin.rand_vec,
+            perlin_perm: perlin.perm,
             camera,
         }
     }
@@ -74,6 +87,48 @@ impl SceneBuilder {
         let id = self.materials.len() as u32;
         self.materials.push(material);
         id
+    }
+
+    fn push_texture(&mut self, t: GpuTexture) -> i32 {
+        let id = self.textures.len() as i32;
+        self.textures.push(t);
+        id
+    }
+
+    fn solid_tex(&mut self, color: Vec3) -> i32 {
+        self.push_texture(GpuTexture {
+            color0: color.to_array(),
+            kind: TEX_SOLID,
+            color1: [0.0; 3],
+            scale: 0.0,
+        })
+    }
+
+    fn checker_tex(&mut self, scale: f32, even: Vec3, odd: Vec3) -> i32 {
+        self.push_texture(GpuTexture {
+            color0: even.to_array(),
+            kind: TEX_CHECKER,
+            color1: odd.to_array(),
+            scale: 1.0 / scale,
+        })
+    }
+
+    fn noise_tex(&mut self, scale: f32) -> i32 {
+        self.push_texture(GpuTexture {
+            color0: [1.0; 3],
+            kind: TEX_NOISE,
+            color1: [0.0; 3],
+            scale,
+        })
+    }
+
+    fn image_tex(&mut self) -> i32 {
+        self.push_texture(GpuTexture {
+            color0: [1.0; 3],
+            kind: TEX_IMAGE,
+            color1: [0.0; 3],
+            scale: 0.0,
+        })
     }
 
     fn lambertian(&mut self, albedo: Vec3) -> u32 {
@@ -239,9 +294,32 @@ pub fn bouncing_spheres() -> Scene {
     builder.build(camera)
 }
 
+pub fn checkered_spheres() -> Scene {
+    let mut builder = SceneBuilder::new();
+
+    let checker = builder.checker_tex(0.32, Vec3::new(0.2, 0.3, 0.1), Vec3::new(0.9, 0.9, 0.9));
+    let material = builder.lambertian_textured(checker);
+    builder.sphere(vec3(0.0, -10.0, 0.0), 10.0, material);
+
+    builder.sphere(vec3(0.0, 10.0, 0.0), 10.0, material);
+
+    let camera = Camera {
+        look_from: vec3(13.0, 2.0, 3.0),
+        look_at: vec3(0.0, 0.0, 0.0),
+        up: vec3(0.0, 1.0, 0.0),
+        v_fov: 20.0,
+        focus_dist: 10.0,
+        background: vec3(0.7, 0.8, 1.0),
+    };
+
+    builder.build(camera)
+}
+
 pub fn earth() -> Scene {
     let mut builder = SceneBuilder::new();
-    let globe = builder.lambertian_textured(0);
+
+    let tex = builder.image_tex();
+    let globe = builder.lambertian_textured(tex);
     builder.sphere(vec3(0.0, 0.0, 0.0), 2.0, globe);
 
     let camera = Camera {
@@ -255,6 +333,25 @@ pub fn earth() -> Scene {
     let mut scene = builder.build(camera);
     scene.texture = Some(load_texture!("../../assets/earthmap.jpg"));
     scene
+}
+
+pub fn perlin_spheres() -> Scene {
+    let mut builder = SceneBuilder::new();
+    let noise = builder.noise_tex(4.0);
+    let mat = builder.lambertian_textured(noise);
+    builder.sphere(vec3(0.0, -1000.0, 0.0), 1000.0, mat);
+    builder.sphere(vec3(0.0, 2.0, 0.0), 2.0, mat);
+
+    let camera = Camera {
+        look_from: vec3(13.0, 2.0, 3.0),
+        look_at: vec3(0.0, 0.0, 0.0),
+        up: vec3(0.0, 1.0, 0.0),
+        v_fov: 20.0,
+        focus_dist: 10.0,
+        background: vec3(0.7, 0.8, 1.0),
+    };
+
+    builder.build(camera)
 }
 
 pub fn cornell_box() -> Scene {
@@ -322,20 +419,4 @@ pub fn cornell_box() -> Scene {
     };
 
     builder.build(camera)
-}
-
-fn random_vector() -> Vec3 {
-    Vec3 {
-        x: rand::random::<f32>(),
-        y: rand::random::<f32>(),
-        z: rand::random::<f32>(),
-    }
-}
-
-fn random_vector_range(min: f32, max: f32) -> Vec3 {
-    Vec3 {
-        x: rand::random_range(min..=max),
-        y: rand::random_range(min..=max),
-        z: rand::random_range(min..=max),
-    }
 }
