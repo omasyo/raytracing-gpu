@@ -94,12 +94,14 @@ struct Sphere {
     center: vec3<f32>,
     radius: f32,
     material_id: u32,
+    transform_id: i32,
 }
 
 struct Quad {
     q: vec3<f32>,
     u: vec3<f32>,
     v: vec3<f32>,
+    transform_id: i32,
     w: vec3<f32>,
     material_id: u32,
     normal: vec3<f32>,
@@ -129,6 +131,7 @@ struct PrimRef {
 @group(1) @binding(7) var<storage, read> textures: array<Texture>;
 @group(1) @binding(8) var<storage, read> perlin_randvec: array<vec4<f32>>;
 @group(1) @binding(9) var<storage, read> perlin_perm: array<u32>;
+@group(1) @binding(10) var<storage, read> transforms: array<mat4x4<f32>>;
 
 struct Ray {
     origin: vec3<f32>,
@@ -137,6 +140,24 @@ struct Ray {
 
 fn ray_at(r: Ray, t: f32) -> vec3<f32> {
     return r.origin + (t * r.dir);
+}
+
+fn object_ray(r: Ray, transform_id: i32) -> Ray {
+    if transform_id < 0 {
+        return r;
+    }
+    let inv = transforms[transform_id];
+    let orig = (inv * vec4(r.origin, 1.0)).xyz;
+    let dir = (inv * vec4(r.dir, 0.0)).xyz;
+    return Ray(orig, dir);
+}
+
+fn world_normal(n: vec3<f32>, transform_id: i32) -> vec3<f32> {
+    if transform_id < 0 {
+        return n;
+    }
+    let inv = transforms[transform_id];
+    return normalize((vec4<f32>(n, 0.0) * inv).xyz); //TODO is normalize still necessary
 }
 
 struct Hit {
@@ -309,27 +330,31 @@ fn trace(ray: Ray) -> Hit {
                 switch prim_ref.kind {
                     case PRIM_SPHERE: {
                         let s = spheres[prim_ref.index];
-                        let t = hit_sphere(s.center, s.radius, ray, T_MIN, cur_t);
+                        let obj_ray = object_ray(ray, s.transform_id);
+                        let t = hit_sphere(s.center, s.radius, obj_ray, T_MIN, cur_t);
                         if t > 0.0 {
                             result.did_hit = true;
                             result.t = t;
                             result.point = ray_at(ray, t);
-                            let outward = (result.point - s.center) / s.radius;
+                            let obj_outward = (ray_at(obj_ray, t) - s.center) / s.radius;
+                            let outward = world_normal(obj_outward, s.transform_id);
                             result.front_face = dot(ray.dir, outward) < 0.0;
                             result.normal = select(-outward, outward, result.front_face);
-                            result.uv = get_sphere_uv(outward);
+                            result.uv = get_sphere_uv(obj_outward);
                             result.material = materials[s.material_id];
                         }
                     }
                     case PRIM_QUAD: {
                         let quad = quads[prim_ref.index];
-                        let t = hit_quad(quad, ray, T_MIN, cur_t);
+                        let obj_ray = object_ray(ray, quad.transform_id);
+                        let t = hit_quad(quad, obj_ray, T_MIN, cur_t);
                         if t > 0.0 {
                             result.did_hit = true;
                             result.t = t;
                             result.point = ray_at(ray, t);
-                            result.front_face = dot(ray.dir, quad.normal) < 0.0;
-                            result.normal = select(-quad.normal, quad.normal, result.front_face);
+                            let w_normal = world_normal(quad.normal, quad.transform_id);
+                            result.front_face = dot(ray.dir, w_normal) < 0.0;
+                            result.normal = select(-w_normal, w_normal, result.front_face);
                             result.uv = vec2(0.0);
                             result.material = materials[quad.material_id];
                         }

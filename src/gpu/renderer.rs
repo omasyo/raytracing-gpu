@@ -25,6 +25,7 @@ pub struct Renderer {
     _textures_buffer: wgpu::Buffer,
     _perlin_rand_vec_buffer: wgpu::Buffer,
     _perlin_perm_buffer: wgpu::Buffer,
+    _transforms_buffer: wgpu::Buffer,
     _scene_texture: wgpu::Texture,
     _scene_sampler: wgpu::Sampler,
 
@@ -111,6 +112,7 @@ impl Renderer {
         let perlin_rand_vec_buffer =
             upload_storage(device, "perlin rand vec", &scene.perlin_rand_vec);
         let perlin_perm_buffer = upload_storage(device, "perlin perm", &scene.perlin_perm);
+        let transforms_buffer = upload_storage(device, "transforms", &scene.transforms);
 
         let storage_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding: binding,
@@ -149,6 +151,7 @@ impl Renderer {
                 storage_entry(7),
                 storage_entry(8),
                 storage_entry(9),
+                storage_entry(10),
             ],
         });
 
@@ -195,6 +198,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 9,
                     resource: perlin_perm_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: transforms_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -296,6 +303,7 @@ impl Renderer {
             _textures_buffer: textures_buffer,
             _perlin_rand_vec_buffer: perlin_rand_vec_buffer,
             _perlin_perm_buffer: perlin_perm_buffer,
+            _transforms_buffer: transforms_buffer,
             _scene_texture: scene_texture,
             _scene_sampler: scene_sampler,
             blit_pipeline,

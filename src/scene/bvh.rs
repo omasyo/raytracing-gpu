@@ -1,4 +1,4 @@
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 
 use crate::scene::gpu_types::{GpuBvhNode, GpuPrimRef, GpuQuad, GpuSphere, PRIM_QUAD, PRIM_SPHERE};
 
@@ -23,7 +23,8 @@ impl Aabb {
         }
     }
 
-    fn from_sphere(center: Vec3, radius: f32) -> Self {
+    fn from_sphere(center: Vec3, radius: f32, transform: Option<Mat4>) -> Self {
+        let center = transform.map_or(center, |m| m.transform_point3(center));
         let r = Vec3::splat(radius.abs());
         Self {
             min: center - r,
@@ -31,11 +32,13 @@ impl Aabb {
         }
     }
 
-    fn from_quad(q: Vec3, u: Vec3, v: Vec3) -> Self {
-        let c0 = q;
-        let c1 = q + u;
-        let c2 = q + v;
-        let c3 = q + u + v;
+    fn from_quad(q: Vec3, u: Vec3, v: Vec3, transform: Option<Mat4>) -> Self {
+        let transform = |p| transform.map_or(p, |m| m.transform_point3(p));
+
+        let c0 = transform(q);
+        let c1 = transform(q + u);
+        let c2 = transform(q + v);
+        let c3 = transform(q + u + v);
         let min = c0.min(c1).min(c2).min(c3);
         let max = c0.max(c1).max(c2).max(c3);
         let mut bounding_box = Self { min, max };
@@ -76,11 +79,22 @@ struct PrimRef {
     centroid: Vec3,
 }
 
-pub fn build(spheres: &[GpuSphere], quads: &[GpuQuad]) -> (Vec<GpuBvhNode>, Vec<GpuPrimRef>) {
+pub fn build(
+    spheres: &[GpuSphere],
+    quads: &[GpuQuad],
+    transforms: &[Mat4],
+) -> (Vec<GpuBvhNode>, Vec<GpuPrimRef>) {
+    let fwd = |id: i32| -> Option<Mat4> {
+        if id >= 0 {
+            Some(transforms[id as usize])
+        } else {
+            None
+        }
+    };
     let mut refs = Vec::with_capacity(spheres.len() + quads.len());
 
     for (i, s) in spheres.iter().enumerate() {
-        let bbox = Aabb::from_sphere(Vec3::from_array(s.center), s.radius);
+        let bbox = Aabb::from_sphere(Vec3::from_array(s.center), s.radius, fwd(s.transform_id));
         refs.push(PrimRef {
             kind: PRIM_SPHERE,
             index: i as u32,
@@ -93,6 +107,7 @@ pub fn build(spheres: &[GpuSphere], quads: &[GpuQuad]) -> (Vec<GpuBvhNode>, Vec<
             Vec3::from_array(q.q),
             Vec3::from_array(q.u),
             Vec3::from_array(q.v),
+            fwd(q.transform_id),
         );
         refs.push(PrimRef {
             kind: PRIM_QUAD,

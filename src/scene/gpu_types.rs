@@ -40,7 +40,8 @@ pub struct GpuSphere {
     pub center: [f32; 3],
     pub radius: f32,
     pub material_id: u32,
-    pub _pad: [u32; 3],
+    pub transform_id: i32,
+    pub _pad: [u32; 2],
 }
 
 #[repr(C)]
@@ -51,11 +52,17 @@ pub struct GpuQuad {
     pub u: [f32; 3],
     pub _pad1: u32,
     pub v: [f32; 3],
-    pub _pad2: u32,
+    pub transform_id: i32,
     pub w: [f32; 3],
     pub material_id: u32,
     pub normal: [f32; 3],
     pub d: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct GpuTransform {
+    pub m: [f32; 16],
 }
 
 #[repr(C)]
@@ -85,3 +92,4 @@ const _: () = assert!(std::mem::size_of::<GpuSphere>() == 32);
 const _: () = assert!(std::mem::size_of::<GpuQuad>() == 80);
 const _: () = assert!(std::mem::size_of::<GpuBvhNode>() == 48);
 const _: () = assert!(std::mem::size_of::<GpuPrimRef>() == 8);
+const _: () = assert!(std::mem::size_of::<GpuTransform>() == 64);

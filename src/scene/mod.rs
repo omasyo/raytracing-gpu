@@ -4,14 +4,14 @@ mod bvh;
 mod gpu_types;
 mod perlin;
 
-use glam::{Vec3, vec3};
+use glam::{Mat4, Vec3, vec3};
 
 use crate::{
     camera::Camera,
     scene::gpu_types::{
-        GpuBvhNode, GpuMaterial, GpuPrimRef, GpuQuad, GpuSphere, GpuTexture, MAT_DIELECTRIC,
-        MAT_DIFFUSE_LIGHT, MAT_ISOTROPIC, MAT_LAMBERTIAN, MAT_METAL, TEX_CHECKER, TEX_IMAGE,
-        TEX_NOISE, TEX_SOLID,
+        GpuBvhNode, GpuMaterial, GpuPrimRef, GpuQuad, GpuSphere, GpuTexture, GpuTransform,
+        MAT_DIELECTRIC, MAT_DIFFUSE_LIGHT, MAT_ISOTROPIC, MAT_LAMBERTIAN, MAT_METAL, TEX_CHECKER,
+        TEX_IMAGE, TEX_NOISE, TEX_SOLID,
     },
     util::{random_vector, random_vector_range},
 };
@@ -46,6 +46,7 @@ pub struct Scene {
     pub image: Option<ImageData>,
     pub perlin_rand_vec: Vec<[f32; 4]>,
     pub perlin_perm: Vec<u32>,
+    pub transforms: Vec<GpuTransform>,
     pub camera: Camera,
 }
 
@@ -54,6 +55,9 @@ struct SceneBuilder {
     quads: Vec<GpuQuad>,
     materials: Vec<GpuMaterial>,
     textures: Vec<GpuTexture>,
+
+    transforms_fwd: Vec<Mat4>,
+    transforms_inv: Vec<GpuTransform>,
 }
 
 impl SceneBuilder {
@@ -63,11 +67,13 @@ impl SceneBuilder {
             quads: Vec::new(),
             materials: Vec::new(),
             textures: Vec::new(),
+            transforms_fwd: Vec::new(),
+            transforms_inv: Vec::new(),
         }
     }
 
     fn build(self, camera: Camera) -> Scene {
-        let (nodes, prim_refs) = bvh::build(&self.spheres, &self.quads);
+        let (nodes, prim_refs) = bvh::build(&self.spheres, &self.quads, &self.transforms_fwd);
         let perlin = perlin::generate();
         Scene {
             spheres: self.spheres,
@@ -79,8 +85,20 @@ impl SceneBuilder {
             image: None,
             perlin_rand_vec: perlin.rand_vec,
             perlin_perm: perlin.perm,
+            transforms: self.transforms_inv,
             camera,
         }
+    }
+
+    fn rotate_y_translate(&mut self, degrees: f32, offset: Vec3) -> i32 {
+        let fwd = Mat4::from_translation(offset) * Mat4::from_rotation_y(degrees.to_radians());
+
+        let id = self.transforms_fwd.len() as i32;
+        self.transforms_fwd.push(fwd);
+        self.transforms_inv.push(GpuTransform {
+            m: fwd.inverse().to_cols_array(),
+        });
+        id
     }
 
     fn push_material(&mut self, material: GpuMaterial) -> u32 {
@@ -209,15 +227,24 @@ impl SceneBuilder {
     }
 
     fn sphere(&mut self, center: Vec3, radius: f32, material_id: u32) {
+        self.sphere_with(center, radius, material_id, -1);
+    }
+
+    fn sphere_with(&mut self, center: Vec3, radius: f32, material_id: u32, transform_id: i32) {
         self.spheres.push(GpuSphere {
             center: center.to_array(),
             radius,
             material_id,
-            _pad: [0; 3],
+            transform_id: transform_id,
+            _pad: [0; 2],
         });
     }
 
-    fn quad(&mut self, q: Vec3, u: Vec3, v: Vec3, material_id: u32) {
+    fn quad(&mut self, q: Vec3, u: Vec3, v: Vec3, mat_id: u32) {
+        self.quad_with(q, u, v, mat_id, -1);
+    }
+
+    fn quad_with(&mut self, q: Vec3, u: Vec3, v: Vec3, material_id: u32, transform_id: i32) {
         let n = u.cross(v);
         let normal = n.normalize();
         let w = n / n.dot(n);
@@ -228,7 +255,7 @@ impl SceneBuilder {
             u: u.to_array(),
             _pad1: 0,
             v: v.to_array(),
-            _pad2: 0,
+            transform_id,
             w: w.to_array(),
             material_id,
             normal: normal.to_array(),
@@ -236,7 +263,11 @@ impl SceneBuilder {
         });
     }
 
-    fn cuboid(&mut self, a: Vec3, b: Vec3, material_id: u32) {
+    fn cuboid(&mut self, a: Vec3, b: Vec3, mat_id: u32) {
+        self.cuboid_with(a, b, mat_id, -1);
+    }
+
+    fn cuboid_with(&mut self, a: Vec3, b: Vec3, material_id: u32, transform_id: i32) {
         let min = Vec3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z));
         let max = Vec3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z));
 
@@ -244,12 +275,30 @@ impl SceneBuilder {
         let dy = vec3(0.0, max.y - min.y, 0.0);
         let dz = vec3(0.0, 0.0, max.z - min.z);
 
-        self.quad(vec3(min.x, min.y, max.z), dx, dy, material_id);
-        self.quad(vec3(max.x, min.y, max.z), -dz, dy, material_id);
-        self.quad(vec3(max.x, min.y, min.z), -dx, dy, material_id);
-        self.quad(vec3(min.x, min.y, min.z), dz, dy, material_id);
-        self.quad(vec3(min.x, max.y, max.z), dx, -dz, material_id);
-        self.quad(vec3(min.x, min.y, min.z), dx, dz, material_id);
+        self.quad_with(vec3(min.x, min.y, max.z), dx, dy, material_id, transform_id);
+        self.quad_with(
+            vec3(max.x, min.y, max.z),
+            -dz,
+            dy,
+            material_id,
+            transform_id,
+        );
+        self.quad_with(
+            vec3(max.x, min.y, min.z),
+            -dx,
+            dy,
+            material_id,
+            transform_id,
+        );
+        self.quad_with(vec3(min.x, min.y, min.z), dz, dy, material_id, transform_id);
+        self.quad_with(
+            vec3(min.x, max.y, max.z),
+            dx,
+            -dz,
+            material_id,
+            transform_id,
+        );
+        self.quad_with(vec3(min.x, min.y, min.z), dx, dz, material_id, transform_id);
     }
 }
 
@@ -417,8 +466,10 @@ pub fn cornell_box() -> Scene {
         light,
     );
 
-    builder.cuboid(vec3(265.0, 0.0, 295.0), vec3(430.0, 330.0, 460.0), white);
-    builder.cuboid(vec3(130.0, 0.0, 65.0), vec3(295.0, 165.0, 230.0), white);
+    let tall = builder.rotate_y_translate(15.0, vec3(265.0, 0.0, 295.0));
+    builder.cuboid_with(vec3(0.0, 0.0, 0.0), vec3(165.0, 330.0, 165.0), white, tall);
+    let short = builder.rotate_y_translate(-18.0, vec3(130.0, 0.0, 65.0));
+    builder.cuboid_with(vec3(0.0, 0.0, 0.0), vec3(165.0, 165.0, 165.0), white, short);
 
     let camera = Camera {
         look_from: vec3(278.0, 278.0, -800.0),
@@ -445,7 +496,9 @@ pub fn test() -> Scene {
 
     let checker = builder.tex_checker(0.32, Vec3::new(0.2, 0.3, 0.1), Vec3::new(0.9, 0.9, 0.9));
     let material = builder.mat_metal_textured(checker, 0.0);
-    builder.sphere(vec3(4.0, 1.0, 0.0), 1.0, material);
+    let translate = builder.rotate_y_translate(0.0, vec3(0.0, 0.0, 2.0));
+
+    builder.sphere_with(vec3(4.0, 1.0, 0.0), 1.0, material, translate);
 
     let camera = Camera {
         look_from: vec3(13.0, 2.0, 3.0),
