@@ -236,12 +236,28 @@ impl SceneBuilder {
     }
 
     fn sphere_with(&mut self, center: Vec3, radius: f32, material_id: u32, transform_id: i32) {
+        self.sphere_moving_with(center, center, radius, material_id, transform_id);
+    }
+
+    fn sphere_moving(&mut self, c0: Vec3, c1: Vec3, radius: f32, material_id: u32) {
+        self.sphere_moving_with(c0, c1, radius, material_id, -1);
+    }
+
+    fn sphere_moving_with(
+        &mut self,
+        c0: Vec3,
+        c1: Vec3,
+        radius: f32,
+        material_id: u32,
+        transform_id: i32,
+    ) {
         self.spheres.push(GpuSphere {
-            center: center.to_array(),
+            center0: c0.to_array(),
             radius,
+            center1: c1.to_array(),
             material_id,
             transform_id: transform_id,
-            _pad: [0; 2],
+            _pad: [0; 3],
         });
     }
 
@@ -326,7 +342,9 @@ pub fn bouncing_spheres() -> Scene {
                 if choose_mat < 0.8 {
                     let albedo = random_vector() * random_vector();
                     let m = builder.mat_lambertian(albedo);
-                    builder.sphere(center, 0.2, m);
+
+                    let center2 = center + vec3(0.0, rand::random_range(0.0..=0.5), 0.0);
+                    builder.sphere_moving(center, center2, 0.2, m);
                 } else if choose_mat < 0.95 {
                     let albedo = random_vector_range(0.5, 1.0);
                     let fuzz = rand::random_range(0.0..=0.5);
@@ -419,6 +437,96 @@ pub fn perlin_spheres() -> Scene {
     builder.build(camera)
 }
 
+pub fn quads() -> Scene {
+    let mut builder = SceneBuilder::new();
+
+    // Left red
+    let red = builder.mat_lambertian(vec3(1.0, 0.2, 0.2));
+    builder.quad(
+        vec3(-3.0, -2.0, 5.0),
+        vec3(0.0, 0.0, -4.0),
+        vec3(0.0, 4.0, 0.0),
+        red,
+    );
+
+    // Back green
+    let green = builder.mat_lambertian(vec3(0.2, 1.0, 0.2));
+    builder.quad(
+        vec3(-2.0, -2.0, 0.0),
+        vec3(4.0, 0.0, 0.0),
+        vec3(0.0, 4.0, 0.0),
+        green,
+    );
+
+    // Right blue
+    let blue = builder.mat_lambertian(vec3(0.2, 0.2, 1.0));
+    builder.quad(
+        vec3(3.0, -2.0, 1.0),
+        vec3(0.0, 0.0, 4.0),
+        vec3(0.0, 4.0, 0.0),
+        blue,
+    );
+
+    // Upper orange
+    let orange = builder.mat_lambertian(vec3(1.0, 0.5, 0.0));
+    builder.quad(
+        vec3(-2.0, 3.0, 1.0),
+        vec3(4.0, 0.0, 0.0),
+        vec3(0.0, 0.0, 4.0),
+        orange,
+    );
+
+    // Lower teal
+    let teal = builder.mat_lambertian(vec3(0.2, 0.8, 0.8));
+    builder.quad(
+        vec3(-2.0, -3.0, 5.0),
+        vec3(4.0, 0.0, 0.0),
+        vec3(0.0, 0.0, -4.0),
+        teal,
+    );
+
+    let camera = Camera {
+        look_from: vec3(0.0, 0.0, 9.0),
+        look_at: vec3(0.0, 0.0, 0.0),
+        up: vec3(0.0, 1.0, 0.0),
+        v_fov: 80.0,
+        focus_dist: 10.0,
+        background: vec3(0.7, 0.8, 1.0),
+    };
+
+    builder.build(camera)
+}
+
+pub fn simple_light() -> Scene {
+    let mut builder = SceneBuilder::new();
+
+    let noise = builder.tex_noise(4.0);
+    let perlin = builder.mat_lambertian_textured(noise);
+    builder.sphere(vec3(0.0, -1_000.0, 0.0), 1_000.0, perlin);
+    builder.sphere(vec3(0.0, 2.0, 0.0), 2.0, perlin);
+
+    let light = builder.mat_diffuse_light(Vec3::splat(4.0));
+    builder.sphere(vec3(0.0, 7.0, 0.0), 2.0, light.clone());
+
+    builder.quad(
+        vec3(3.0, 1.0, -2.0),
+        vec3(2.0, 0.0, 0.0),
+        vec3(0.0, 2.0, 0.0),
+        light,
+    );
+
+    let camera = Camera {
+        look_from: vec3(26.0, 3.0, 6.0),
+        look_at: vec3(0.0, 2.0, 0.0),
+        up: vec3(0.0, 1.0, 0.0),
+        v_fov: 20.0,
+        focus_dist: 10.0,
+        background: Vec3::ZERO,
+    };
+
+    builder.build(camera)
+}
+
 pub fn cornell_box() -> Scene {
     let mut builder = SceneBuilder::new();
 
@@ -443,6 +551,76 @@ pub fn cornell_box() -> Scene {
         vec3(343.0, 554.0, 332.0),
         vec3(-130.0, 0.0, 0.0),
         vec3(0.0, 0.0, -105.0),
+        light,
+    );
+    builder.quad(
+        vec3(0.0, 0.0, 0.0),
+        vec3(555.0, 0.0, 0.0),
+        vec3(0.0, 0.0, 555.0),
+        white.clone(),
+    );
+    builder.quad(
+        vec3(555.0, 555.0, 555.0),
+        vec3(-555.0, 0.0, 0.0),
+        vec3(0.0, 0.0, -555.0),
+        white.clone(),
+    );
+    builder.quad(
+        vec3(0.0, 0.0, 555.0),
+        vec3(555.0, 0.0, 0.0),
+        vec3(0.0, 555.0, 0.0),
+        white.clone(),
+    );
+
+    builder.quad(
+        vec3(343.0, 554.0, 332.0),
+        vec3(-130.0, 0.0, 0.0),
+        vec3(0.0, 0.0, -105.0),
+        light,
+    );
+
+    let tall = builder.rotate_y_translate(15.0, vec3(265.0, 0.0, 295.0));
+    builder.cuboid_with(vec3(0.0, 0.0, 0.0), vec3(165.0, 330.0, 165.0), white, tall);
+    let short = builder.rotate_y_translate(-18.0, vec3(130.0, 0.0, 65.0));
+    builder.cuboid_with(vec3(0.0, 0.0, 0.0), vec3(165.0, 165.0, 165.0), white, short);
+
+    let camera = Camera {
+        look_from: vec3(278.0, 278.0, -800.0),
+        look_at: vec3(278.0, 278.0, 0.0),
+        up: vec3(0.0, 1.0, 0.0),
+        v_fov: 40.0,
+        focus_dist: 10.0,
+        background: Vec3::ZERO,
+    };
+
+    builder.build(camera)
+}
+
+pub fn cornell_smoke() -> Scene {
+    //TODO
+    let mut builder = SceneBuilder::new();
+
+    let red = builder.mat_lambertian(vec3(0.65, 0.05, 0.05));
+    let white = builder.mat_lambertian(vec3(0.73, 0.73, 0.73));
+    let green = builder.mat_lambertian(vec3(0.12, 0.45, 0.15));
+    let light = builder.mat_diffuse_light(Vec3::splat(15.0));
+
+    builder.quad(
+        vec3(555.0, 0.0, 0.0),
+        vec3(0.0, 555.0, 0.0),
+        vec3(0.0, 0.0, 555.0),
+        green,
+    );
+    builder.quad(
+        vec3(0.0, 0.0, 0.0),
+        vec3(0.0, 555.0, 0.0),
+        vec3(0.0, 0.0, 555.0),
+        red,
+    );
+    builder.quad(
+        vec3(113.0, 554.0, 127.0),
+        vec3(330.0, 0.0, 0.0),
+        vec3(0.0, 0.0, 305.0),
         light,
     );
     builder.quad(

@@ -16,10 +16,10 @@ impl Aabb {
         max: Vec3::splat(f32::NEG_INFINITY),
     };
 
-    fn union(a: &Self, b: &Self) -> Self {
+    fn union(&self, other: &Self) -> Self {
         Self {
-            min: a.min.min(b.min),
-            max: a.max.max(b.max),
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
         }
     }
 
@@ -84,7 +84,7 @@ pub fn build(
     quads: &[GpuQuad],
     transforms: &[Mat4],
 ) -> (Vec<GpuBvhNode>, Vec<GpuPrimRef>) {
-    let fwd = |id: i32| -> Option<Mat4> {
+    let get_transform = |id: i32| -> Option<Mat4> {
         if id >= 0 {
             Some(transforms[id as usize])
         } else {
@@ -94,7 +94,11 @@ pub fn build(
     let mut refs = Vec::with_capacity(spheres.len() + quads.len());
 
     for (i, s) in spheres.iter().enumerate() {
-        let bbox = Aabb::from_sphere(Vec3::from_array(s.center), s.radius, fwd(s.transform_id));
+        let transform_fwd = get_transform(s.transform_id);
+        let a = Aabb::from_sphere(Vec3::from_array(s.center0), s.radius, transform_fwd);
+        let b = Aabb::from_sphere(Vec3::from_array(s.center1), s.radius, transform_fwd);
+        let bbox = a.union(&b);
+
         refs.push(PrimRef {
             kind: PRIM_SPHERE,
             index: i as u32,
@@ -107,7 +111,7 @@ pub fn build(
             Vec3::from_array(q.q),
             Vec3::from_array(q.u),
             Vec3::from_array(q.v),
-            fwd(q.transform_id),
+            get_transform(q.transform_id),
         );
         refs.push(PrimRef {
             kind: PRIM_QUAD,

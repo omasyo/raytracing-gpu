@@ -91,8 +91,9 @@ struct Texture {
 }
 
 struct Sphere {
-    center: vec3<f32>,
+    center0: vec3<f32>,
     radius: f32,
+    center1: vec3<f32>,
     material_id: u32,
     transform_id: i32,
 }
@@ -136,6 +137,7 @@ struct PrimRef {
 struct Ray {
     origin: vec3<f32>,
     dir: vec3<f32>,
+    time: f32,
 }
 
 fn ray_at(r: Ray, t: f32) -> vec3<f32> {
@@ -149,7 +151,7 @@ fn object_ray(r: Ray, transform_id: i32) -> Ray {
     let inv = transforms[transform_id];
     let orig = (inv * vec4(r.origin, 1.0)).xyz;
     let dir = (inv * vec4(r.dir, 0.0)).xyz;
-    return Ray(orig, dir);
+    return Ray(orig, dir, r.time);
 }
 
 fn world_normal(n: vec3<f32>, transform_id: i32) -> vec3<f32> {
@@ -330,13 +332,15 @@ fn trace(ray: Ray) -> Hit {
                 switch prim_ref.kind {
                     case PRIM_SPHERE: {
                         let s = spheres[prim_ref.index];
+
                         let obj_ray = object_ray(ray, s.transform_id);
-                        let t = hit_sphere(s.center, s.radius, obj_ray, T_MIN, cur_t);
+                        let center = mix(s.center0, s.center1, ray.time);
+                        let t = hit_sphere(center, s.radius, obj_ray, T_MIN, cur_t);
                         if t > 0.0 {
                             result.did_hit = true;
                             result.t = t;
                             result.point = ray_at(ray, t);
-                            let obj_outward = (ray_at(obj_ray, t) - s.center) / s.radius;
+                            let obj_outward = (ray_at(obj_ray, t) - center) / s.radius;
                             let outward = world_normal(obj_outward, s.transform_id);
                             result.front_face = dot(ray.dir, outward) < 0.0;
                             result.normal = select(-outward, outward, result.front_face);
@@ -397,13 +401,13 @@ fn scatter(hit: Hit, ray_in: Ray, state: ptr<function, u32>) -> Scatter {
             if near_zero(dir) {
                 dir = hit.normal;
             }
-            s.scattered = Ray(hit.point, dir);
+            s.scattered = Ray(hit.point, dir, ray_in.time);
             s.attenuation = material_albedo(hit.material, hit.uv, hit.point);
             s.did_scatter = true;
         }
         case MAT_METAL: {
             let reflected = reflect(normalize(ray_in.dir), hit.normal) + hit.material.fuzz * random_unit_vector(state);
-            s.scattered = Ray(hit.point, reflected);
+            s.scattered = Ray(hit.point, reflected, ray_in.time);
             s.attenuation = material_albedo(hit.material, hit.uv, hit.point);
             s.did_scatter = dot(reflected, hit.normal) > 0.0;
         }
@@ -419,12 +423,12 @@ fn scatter(hit: Hit, ray_in: Ray, state: ptr<function, u32>) -> Scatter {
             } else {
                 dir = refract(unit_dir, hit.normal, ri);
             }
-            s.scattered = Ray(hit.point, dir);
+            s.scattered = Ray(hit.point, dir, ray_in.time);
             s.attenuation = vec3(1.0);
             s.did_scatter = true;
         }
         case MAT_ISOTROPIC: {
-            s.scattered = Ray(hit.point, random_unit_vector(state));
+            s.scattered = Ray(hit.point, random_unit_vector(state), ray_in.time);
             s.attenuation = hit.material.albedo;
             s.did_scatter = true;
         }
@@ -467,7 +471,8 @@ fn get_ray(px: u32, py: u32, state: ptr<function, u32>) -> Ray {
     let pixel_sample = camera.pixel00_loc
         + (f32(px) + offset.x) * camera.pixel_delta_u
         + (f32(py) + offset.y) * camera.pixel_delta_v;
-    return Ray(camera.center, pixel_sample - camera.center);
+    let time = rand_f32(state);
+    return Ray(camera.center, pixel_sample - camera.center, time);
 }
 
 @compute @workgroup_size(8, 8)

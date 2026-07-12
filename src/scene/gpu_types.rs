@@ -37,11 +37,12 @@ pub struct GpuTexture {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuSphere {
-    pub center: [f32; 3],
+    pub center0: [f32; 3],
     pub radius: f32,
+    pub center1: [f32; 3],
     pub material_id: u32,
     pub transform_id: i32,
-    pub _pad: [u32; 2],
+    pub _pad: [u32; 3],
 }
 
 #[repr(C)]
@@ -88,7 +89,7 @@ pub struct GpuPrimRef {
 // garbage.
 const _: () = assert!(std::mem::size_of::<GpuMaterial>() == 32);
 const _: () = assert!(std::mem::size_of::<GpuTexture>() == 32);
-const _: () = assert!(std::mem::size_of::<GpuSphere>() == 32);
+const _: () = assert!(std::mem::size_of::<GpuSphere>() == 48);
 const _: () = assert!(std::mem::size_of::<GpuQuad>() == 80);
 const _: () = assert!(std::mem::size_of::<GpuBvhNode>() == 48);
 const _: () = assert!(std::mem::size_of::<GpuPrimRef>() == 8);
