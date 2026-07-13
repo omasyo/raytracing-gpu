@@ -57,6 +57,29 @@ fn random_unit_vector(state: ptr<function, u32>) -> vec3<f32> {
     return vec3(r * cos(a), r * sin(a), z);
 }
 
+// --- Low-discrepancy sampling (S6) -----------------------------------------
+// White noise clumps; a low-discrepancy sequence spreads samples evenly, so the
+// anti-aliasing converges faster. We use the R2 sequence: an additive recurrence
+// with the "plastic constant", which is *progressive* (well-distributed for any
+// number of samples, no need to know the total up front).
+const PLASTIC = 1.32471795724474602596;
+
+fn r2_sequence(i: u32) -> vec2<f32> {
+    let a1 = 1.0 / PLASTIC;
+    let a2 = 1.0 / (PLASTIC * PLASTIC);
+    return fract(vec2<f32>(0.5 + a1 * f32(i), 0.5 + a2 * f32(i)));
+}
+
+// The sub-pixel offset for sample `index`, in [-0.5, 0.5). Each pixel gets the
+// same R2 sequence shifted by a stable per-pixel offset (Cranley-Patterson
+// rotation) — a toroidal shift keeps the sequence low-discrepancy *and*
+// decorrelates neighboring pixels, so there's no visible structured pattern.
+fn pixel_jitter(pixel_index: u32, index: u32) -> vec2<f32> {
+    var seed = init_rng(pixel_index, 0u); // stable per pixel (no frame in the seed)
+    let rotation = vec2<f32>(rand_f32(&seed), rand_f32(&seed));
+    return fract(r2_sequence(index) + rotation) - 0.5;
+}
+
 fn near_zero(v: vec3<f32>) -> bool {
     return abs(v.x) < EPSILON && abs(v.y) < EPSILON && abs(v.z) < EPSILON;
 }
@@ -466,8 +489,14 @@ fn ray_color(initial_ray: Ray, state: ptr<function, u32>) -> vec3<f32> {
     return radiance;
 }
 
-fn get_ray(px: u32, py: u32, state: ptr<function, u32>) -> Ray {
-    let offset = vec2<f32>(rand_f32(state) - 0.5, rand_f32(state) - 0.5);
+// Primary ray for pixel (px, py). The sub-pixel offset uses the low-discrepancy
+// sequence (indexed by the global sample number) for fast AA convergence; `time`
+// stays white-noise (stratifying the high-dimensional path is much harder — the
+// easy, visible win is the 2D pixel jitter).
+fn get_ray(px: u32, py: u32, pixel_index: u32, sample_index: u32, state: ptr<function, u32>) -> Ray {
+    let offset = pixel_jitter(pixel_index, sample_index);
+
+    // let offset = vec2<f32>(rand_f32(state) - 0.5, rand_f32(state) - 0.5);
     let pixel_sample = camera.pixel00_loc
         + (f32(px) + offset.x) * camera.pixel_delta_u
         + (f32(py) + offset.y) * camera.pixel_delta_v;
@@ -488,7 +517,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var sample = 0u; sample < SAMPLES_PER_FRAME; sample++) {
         let salt = camera.frame_index * SAMPLES_PER_FRAME + sample;
         var state = init_rng(pixel_index, salt);
-        let ray = get_ray(gid.x, gid.y, &state);
+
+        let ray = get_ray(gid.x, gid.y, pixel_index, salt, &state);
         color += ray_color(ray, &state);
     }
     color /= f32(SAMPLES_PER_FRAME);
