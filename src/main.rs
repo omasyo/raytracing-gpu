@@ -153,7 +153,7 @@ impl ApplicationHandler for App {
 
         let context = pollster::block_on(GpuContext::new(window));
 
-        let scene = scene::simple_light();
+        let scene = scene::final_scene();
 
         let renderer = Renderer::new(&context.device, &context.queue, &context.config, scene);
 

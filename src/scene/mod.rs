@@ -596,66 +596,70 @@ pub fn cornell_box() -> Scene {
     builder.build(camera)
 }
 
-pub fn cornell_smoke() -> Scene {
-    //TODO
-    let mut builder = SceneBuilder::new();
+pub fn final_scene() -> Scene {
+    let mut b = SceneBuilder::new();
 
-    let red = builder.mat_lambertian(vec3(0.65, 0.05, 0.05));
-    let white = builder.mat_lambertian(vec3(0.73, 0.73, 0.73));
-    let green = builder.mat_lambertian(vec3(0.12, 0.45, 0.15));
-    let light = builder.mat_diffuse_light(Vec3::splat(15.0));
+    // 1. Ground: a 20×20 grid of boxes with random heights.
+    let ground = b.mat_lambertian(vec3(0.48, 0.83, 0.53));
+    let boxes_per_side = 20;
+    for i in 0..boxes_per_side {
+        for j in 0..boxes_per_side {
+            let w = 100.0;
+            let x0 = -1000.0 + i as f32 * w;
+            let z0 = -1000.0 + j as f32 * w;
+            let x1 = x0 + w;
+            let y1 = rand::random_range(1.0..101.0);
+            let z1 = z0 + w;
+            b.cuboid(vec3(x0, 0.0, z0), vec3(x1, y1, z1), ground);
+        }
+    }
 
-    builder.quad(
-        vec3(555.0, 0.0, 0.0),
-        vec3(0.0, 555.0, 0.0),
-        vec3(0.0, 0.0, 555.0),
-        green,
-    );
-    builder.quad(
-        vec3(0.0, 0.0, 0.0),
-        vec3(0.0, 555.0, 0.0),
-        vec3(0.0, 0.0, 555.0),
-        red,
-    );
-    builder.quad(
-        vec3(113.0, 554.0, 127.0),
-        vec3(330.0, 0.0, 0.0),
-        vec3(0.0, 0.0, 305.0),
-        light,
-    );
-    builder.quad(
-        vec3(0.0, 0.0, 0.0),
-        vec3(555.0, 0.0, 0.0),
-        vec3(0.0, 0.0, 555.0),
-        white.clone(),
-    );
-    builder.quad(
-        vec3(555.0, 555.0, 555.0),
-        vec3(-555.0, 0.0, 0.0),
-        vec3(0.0, 0.0, -555.0),
-        white.clone(),
-    );
-    builder.quad(
-        vec3(0.0, 0.0, 555.0),
-        vec3(555.0, 0.0, 0.0),
-        vec3(0.0, 555.0, 0.0),
-        white.clone(),
-    );
-
-    builder.quad(
-        vec3(343.0, 554.0, 332.0),
-        vec3(-130.0, 0.0, 0.0),
-        vec3(0.0, 0.0, -105.0),
+    // 2. Ceiling area light.
+    let light = b.mat_diffuse_light(vec3(7.0, 7.0, 7.0));
+    b.quad(
+        vec3(123.0, 554.0, 147.0),
+        vec3(300.0, 0.0, 0.0),
+        vec3(0.0, 0.0, 265.0),
         light,
     );
 
-    let tall = builder.rotate_y_translate(15.0, vec3(265.0, 0.0, 295.0));
-    builder.cuboid_with(vec3(0.0, 0.0, 0.0), vec3(165.0, 330.0, 165.0), white, tall);
-    let short = builder.rotate_y_translate(-18.0, vec3(130.0, 0.0, 65.0));
-    builder.cuboid_with(vec3(0.0, 0.0, 0.0), vec3(165.0, 165.0, 165.0), white, short);
+    // 3. Moving sphere (motion blur).
+    let moving = b.mat_lambertian(vec3(0.7, 0.3, 0.1));
+    let c1 = vec3(400.0, 400.0, 200.0);
+    b.sphere_moving(c1, c1 + vec3(30.0, 0.0, 0.0), 50.0, moving);
+
+    // 4. Glass, 5. fuzzy metal.
+    let glass = b.mat_dielectric(1.5);
+    b.sphere(vec3(260.0, 150.0, 45.0), 50.0, glass);
+    let metal = b.mat_metal(vec3(0.8, 0.8, 0.9), 1.0);
+    b.sphere(vec3(0.0, 150.0, 45.0), 50.0, metal);
+
+    // 6. A glass shell with blue fog inside it (sphere-bounded volume).
+    let shell = b.mat_dielectric(1.5);
+    b.sphere(vec3(360.0, 150.0, 45.0), 70.0, shell);
+    // b.medium_sphere(vec3(360.0, 150.0, 45.0), 70.0, 0.2, vec3(0.2, 0.4, 0.9), -1);
+
+    // 7. A huge, very thin haze filling the whole world.
+    // b.medium_sphere(vec3(0.0, 0.0, 0.0), 5000.0, 0.0001, vec3(1.0, 1.0, 1.0), -1);
+
+    // 8. Earth-textured sphere, 9. Perlin sphere.
+    let earth_tex = b.tex_image();
+    let earth_mat = b.mat_lambertian_textured(earth_tex);
+    b.sphere(vec3(400.0, 200.0, 400.0), 100.0, earth_mat);
+    let perlin = b.tex_noise(0.2);
+    let perlin_mat = b.mat_lambertian_textured(perlin);
+    b.sphere(vec3(220.0, 280.0, 300.0), 80.0, perlin_mat);
+
+    // 10. A cluster of 1000 small spheres, rotated + translated as a group (all
+    // share one transform, the per-primitive analog of wrapping a sub-BVH).
+    let white = b.mat_lambertian(vec3(0.73, 0.73, 0.73));
+    let cluster = b.rotate_y_translate(15.0, vec3(-100.0, 270.0, 395.0));
+    for _ in 0..1000 {
+        b.sphere_with(random_vector_range(0.0, 165.0), 10.0, white, cluster);
+    }
 
     let camera = Camera {
-        look_from: vec3(278.0, 278.0, -800.0),
+        look_from: vec3(478.0, 278.0, -600.0),
         look_at: vec3(278.0, 278.0, 0.0),
         up: vec3(0.0, 1.0, 0.0),
         v_fov: 40.0,
@@ -663,7 +667,9 @@ pub fn cornell_smoke() -> Scene {
         background: Vec3::ZERO,
     };
 
-    builder.build(camera)
+    let mut scene = b.build(camera);
+    scene.image = Some(load_texture!("../../assets/earthmap.jpg"));
+    scene
 }
 
 pub fn test() -> Scene {
